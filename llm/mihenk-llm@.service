@@ -1,0 +1,15 @@
+[Unit]
+Description=Mihenk CPU modeli (%i)
+After=network.target
+
+[Service]
+EnvironmentFile=/etc/mihenk-llm/%i.env
+Environment=LD_LIBRARY_PATH=/opt/llm/src/build/bin
+ExecStart=/opt/llm/src/build/bin/llama-server -m /opt/llm/models/${MODEL} --host 127.0.0.1 --port ${PORT} -t 4 -tb 4 -c ${CTX} --parallel 1 --jinja --no-webui --log-disable
+Nice=5
+Restart=on-failure
+RestartSec=5
+MemoryMax=10G
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,620 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { Modal, Pressable, StyleSheet, Text, View } from 'react-native';
+import Animated, {
+  cancelAnimation,
+  FadeIn,
+  FadeOut,
+  interpolate,
+  useAnimatedStyle,
+  useSharedValue,
+  withDelay,
+  withRepeat,
+  withSequence,
+  withSpring,
+  withTiming,
+  type SharedValue,
+} from 'react-native-reanimated';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { Ionicons } from '@expo/vector-icons';
+import * as Haptics from 'expo-haptics';
+import { AudioModule, RecordingPresets, setAudioModeAsync, useAudioPlayer, useAudioRecorder, useAudioRecorderState } from 'expo-audio';
+import { ExpoSpeechRecognitionModule, useSpeechRecognitionEvent } from 'expo-speech-recognition';
+import { SentenceSplitter, speakable, synthesize, transcribe, VoiceError } from '../voice';
+import { ease, fonts, useTheme } from '../theme';
+
+export type AskHooks = { onToken: (t: string) => void; onEnd: (error: string | null) => void };
+
+type Phase = 'starting' | 'listening' | 'transcribing' | 'thinking' | 'speaking' | 'paused' | 'error';
+
+type Props = {
+  visible: boolean;
+  modelName: string;
+  onClose: () => void;
+  /** Metni sohbete gönderir; yanıt akarken onToken çağrılır. Bitince onEnd. */
+  ask: (text: string, hooks: AskHooks) => void;
+  /** Konuşmayı durdurur (sözünü kesince). */
+  stopAnswer: () => void;
+};
+
+// Ses düzeyi eşikleri (dBFS). Telefonlara göre değişebilir; konuşma başladıktan sonra 1,1 sn sessizlik = bitti.
+const SPEECH_DB = -38;
+const SILENCE_MS = 1100;
+const MAX_LISTEN_MS = 30000;
+const NO_SPEECH_MS = 9000;
+
+const LABELS: Record<Phase, string> = {
+  starting: 'Hazırlanıyor',
+  listening: 'Dinliyorum',
+  transcribing: 'Anlamaya çalışıyorum',
+  thinking: 'Düşünüyorum',
+  speaking: 'Konuşuyor',
+  paused: 'Duraklatıldı',
+  error: 'Bir sorun oldu',
+};
+
+const recordOptions = {
+  ...RecordingPresets.HIGH_QUALITY,
+  numberOfChannels: 1,
+  sampleRate: 16000,
+  bitRate: 48000,
+  isMeteringEnabled: true,
+};
+
+export function VoiceMode({ visible, modelName, onClose, ask, stopAnswer }: Props) {
+  const t = useTheme();
+  const insets = useSafeAreaInsets();
+  const recorder = useAudioRecorder(recordOptions);
+  const recState = useAudioRecorderState(recorder, 80);
+  const player = useAudioPlayer(null);
+
+  const [phase, setPhase] = useState<Phase>('starting');
+  const [heard, setHeard] = useState('');
+  const [reply, setReply] = useState('');
+  const [error, setError] = useState<string | null>(null);
+
+  const level = useSharedValue(0);
+  const phaseRef = useRef<Phase>('starting');
+  const session = useRef(0); // her yeni tur/iptal bunu artırır; eski işlerin sonuçları yok sayılır
+  const vad = useRef({ started: 0, spokeAt: 0, lastLoud: 0 });
+  // Telefonun kendi konuşma tanıması (anında, canlı metin). Kullanılamazsa sunucudaki Whisper'a düşeriz.
+  const native = useRef(true);
+  const finalSent = useRef(false);
+
+  // Seslendirme sırası
+  const textQ = useRef<string[]>([]);
+  const audioQ = useRef<{ uri: string | null; text: string }[]>([]);
+  // Ekrandaki yanıt: yalnızca seslendirilmeye başlanan kısım, kelime kelime konuşma hızında açılır
+  const spoken = useRef('');
+  const revealTimer = useRef<ReturnType<typeof setInterval> | null>(null);
+  const synthBusy = useRef(false);
+  const playing = useRef(false);
+  const answerDone = useRef(false);
+  const splitter = useRef(new SentenceSplitter());
+
+  const go = useCallback((p: Phase) => {
+    phaseRef.current = p;
+    setPhase(p);
+  }, []);
+
+  const resetSpeech = () => {
+    textQ.current = [];
+    audioQ.current = [];
+    spoken.current = '';
+    if (revealTimer.current) clearInterval(revealTimer.current);
+    revealTimer.current = null;
+    synthBusy.current = false;
+    playing.current = false;
+    answerDone.current = false;
+    splitter.current = new SentenceSplitter();
+  };
+
+  const startListening = useCallback(async () => {
+    const my = ++session.current;
+    setHeard('');
+    finalSent.current = false;
+    vad.current = { started: Date.now(), spokeAt: 0, lastLoud: 0 };
+    if (native.current) {
+      try {
+        ExpoSpeechRecognitionModule.start({
+          lang: 'tr-TR',
+          interimResults: true,
+          continuous: true, // Android'de bip sesini kapatır; ilk kesin sonuçta biz durdururuz
+          addsPunctuation: true,
+          maxAlternatives: 1,
+          volumeChangeEventOptions: { enabled: true, intervalMillis: 80 },
+          androidIntentOptions: { EXTRA_LANGUAGE_MODEL: 'web_search' },
+        });
+        go('listening');
+        return;
+      } catch {
+        native.current = false;
+      }
+    }
+    try {
+      await setAudioModeAsync({ allowsRecording: true, playsInSilentMode: true, shouldPlayInBackground: false });
+      await recorder.prepareToRecordAsync();
+      if (my !== session.current) return;
+      recorder.record();
+      go('listening');
+    } catch {
+      setError('Mikrofon başlatılamadı.');
+      go('error');
+    }
+  }, [recorder, go]);
+
+  const finishTurn = useCallback(() => {
+    if (!visible) return;
+    startListening();
+  }, [visible, startListening]);
+
+  // --- Seslendirme hattı: metin → ses (bir adım önden) → çal ---
+  /** Bir parçanın metnini, sesi sürerken kelime kelime ekrana döker. */
+  const reveal = useCallback((text: string, seconds: number) => {
+    if (revealTimer.current) clearInterval(revealTimer.current);
+    const base = spoken.current ? spoken.current + ' ' : '';
+    const words = text.split(/\s+/).filter(Boolean);
+    spoken.current = base + words.join(' ');
+    let i = 0;
+    const step = Math.max(60, Math.min(400, (seconds * 1000) / Math.max(1, words.length)));
+    const tick = () => {
+      i++;
+      setReply(base + words.slice(0, i).join(' '));
+      if (i >= words.length && revealTimer.current) {
+        clearInterval(revealTimer.current);
+        revealTimer.current = null;
+      }
+    };
+    tick();
+    revealTimer.current = setInterval(tick, step);
+  }, []);
+
+  const playNext = useCallback(() => {
+    if (playing.current) return;
+    const item = audioQ.current.shift();
+    if (!item) {
+      if (answerDone.current && !synthBusy.current && textQ.current.length === 0 && phaseRef.current === 'speaking') {
+        finishTurn();
+      }
+      return;
+    }
+    if (!item.uri) {
+      // Seslendirilemeyen parça: metni hemen gösterip sıradakine geçeriz
+      reveal(item.text, 0);
+      playNext();
+      return;
+    }
+    playing.current = true;
+    if (phaseRef.current !== 'speaking') go('speaking');
+    player.replace({ uri: item.uri });
+    player.play();
+    // Konuşma hızı ~14 karakter/sn; gerçek süre gelince düzeltmeye gerek kalmayacak kadar yakın
+    reveal(item.text, Math.max(0.6, item.text.length / 14));
+  }, [player, go, finishTurn, reveal]);
+
+  const pump = useCallback(() => {
+    if (synthBusy.current || audioQ.current.length >= 2) return;
+    const next = textQ.current.shift();
+    if (!next) {
+      playNext();
+      return;
+    }
+    const my = session.current;
+    synthBusy.current = true;
+    synthesize(next)
+      .then((uri) => {
+        if (my !== session.current) return;
+        audioQ.current.push({ uri, text: next });
+      })
+      .catch(() => {
+        if (my === session.current) audioQ.current.push({ uri: null, text: next });
+      })
+      .finally(() => {
+        if (my !== session.current) return;
+        synthBusy.current = false;
+        playNext();
+        pump();
+      });
+  }, [playNext]);
+
+  useEffect(() => {
+    const sub = player.addListener('playbackStatusUpdate', (s) => {
+      if (s.didJustFinish) {
+        playing.current = false;
+        playNext();
+        pump();
+      }
+    });
+    return () => sub.remove();
+  }, [player, playNext, pump]);
+
+  // --- Bir tur: söylenen metni sohbete gönder, yanıtı seslendir ---
+  const handleText = useCallback(
+    async (text: string) => {
+      const my = session.current;
+      setHeard(text);
+      setReply('');
+      resetSpeech();
+      go('thinking');
+      await setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true }).catch(() => {});
+      ask(text, {
+        onToken: (x) => {
+          if (my !== session.current) return;
+          for (const s of splitter.current.push(x)) if (speakable(s)) textQ.current.push(s);
+          pump();
+        },
+        onEnd: (err) => {
+          if (my !== session.current) return;
+          for (const s of splitter.current.flush()) if (speakable(s)) textQ.current.push(s);
+          answerDone.current = true;
+          if (err) {
+            setReply(spoken.current);
+            setError(err);
+            go('error');
+            return;
+          }
+          pump();
+          playNext();
+        },
+      });
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [ask, go, pump, playNext],
+  );
+
+  /** Yedek yol: kaydı sunucudaki Whisper ile yazıya çevirir. */
+  const endRecording = useCallback(async () => {
+    const my = session.current;
+    go('transcribing');
+    try {
+      await recorder.stop();
+      const uri = recorder.uri;
+      if (!uri) throw new VoiceError('Kayıt bulunamadı.');
+      const text = await transcribe(uri);
+      if (my !== session.current) return;
+      if (!text) return startListening();
+      handleText(text);
+    } catch (e) {
+      if (my !== session.current) return;
+      setError(e instanceof VoiceError ? e.message : 'Ses anlaşılamadı.');
+      go('error');
+    }
+  }, [recorder, go, startListening, handleText]);
+
+  // --- Telefonun konuşma tanıması ---
+  const finishNative = (text: string) => {
+    if (finalSent.current) return;
+    finalSent.current = true;
+    ExpoSpeechRecognitionModule.abort();
+    level.value = withSpring(0);
+    const clean = text.trim();
+    if (clean) handleText(clean);
+    else startListening();
+  };
+
+  useSpeechRecognitionEvent('result', (e) => {
+    if (!native.current || phaseRef.current !== 'listening' || finalSent.current) return;
+    const text = e.results[0]?.transcript ?? '';
+    if (text) {
+      if (!vad.current.spokeAt) vad.current.spokeAt = Date.now();
+      setHeard(text);
+    }
+    if (e.isFinal) finishNative(text);
+  });
+
+  useSpeechRecognitionEvent('volumechange', (e) => {
+    if (!native.current || phaseRef.current !== 'listening') return;
+    level.value = withSpring(Math.max(0, Math.min(1, (e.value + 2) / 12)), { damping: 14, stiffness: 220 });
+  });
+
+  useSpeechRecognitionEvent('error', (e) => {
+    if (!native.current || phaseRef.current !== 'listening') return;
+    if (e.error === 'aborted') return;
+    if (e.error === 'no-speech' || e.error === 'speech-timeout') {
+      go('paused');
+      return;
+    }
+    if (e.error === 'language-not-supported' || e.error === 'service-not-allowed') {
+      // Bu cihazda Türkçe tanıma yok: sunucuya geçelim
+      native.current = false;
+      startListening();
+      return;
+    }
+    setError(e.message || 'Konuşma tanınamadı.');
+    go('error');
+  });
+
+  useSpeechRecognitionEvent('end', () => {
+    // Tanıma kendiliğinden bittiyse ve hâlâ dinliyorsak yeniden başlatırız
+    if (native.current && phaseRef.current === 'listening' && !finalSent.current) {
+      setTimeout(() => phaseRef.current === 'listening' && !finalSent.current && startListening(), 150);
+    }
+  });
+
+  // --- Ses düzeyi ve sessizlik algılama ---
+  useEffect(() => {
+    if (native.current) return;
+    if (phaseRef.current !== 'listening' || !recState.isRecording) {
+      level.value = withSpring(0);
+      return;
+    }
+    const db = recState.metering ?? -160;
+    const now = Date.now();
+    const v = vad.current;
+    level.value = withSpring(Math.max(0, Math.min(1, (db + 60) / 45)), { damping: 14, stiffness: 220 });
+    if (db > SPEECH_DB) {
+      if (!v.spokeAt) v.spokeAt = now;
+      v.lastLoud = now;
+    }
+    const tooLong = now - v.started > MAX_LISTEN_MS;
+    const doneTalking = v.spokeAt && now - v.lastLoud > SILENCE_MS;
+    if (doneTalking || (tooLong && v.spokeAt)) {
+      endRecording();
+    } else if (!v.spokeAt && now - v.started > NO_SPEECH_MS) {
+      // Kimse konuşmadı: bekletmeyelim
+      ++session.current;
+      recorder.stop().catch(() => {});
+      go('paused');
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [recState.metering, recState.isRecording]);
+
+  // --- Açılış / kapanış ---
+  useEffect(() => {
+    if (!visible) return;
+    let cancelled = false;
+    (async () => {
+      setError(null);
+      setHeard('');
+      setReply('');
+      go('starting');
+      const perm = await ExpoSpeechRecognitionModule.requestPermissionsAsync().catch(() => AudioModule.requestRecordingPermissionsAsync());
+      if (cancelled) return;
+      if (!perm.granted) {
+        setError('Sesli sohbet için mikrofon izni gerekiyor.');
+        go('error');
+        return;
+      }
+      startListening();
+    })();
+    return () => {
+      cancelled = true;
+      ++session.current;
+      // Kapalıyken tanıma olaylarını (ör. yazı kutusundaki sesle yazma) işlememek için
+      phaseRef.current = 'starting';
+      resetSpeech();
+      try {
+        player.pause();
+      } catch {}
+      try {
+        ExpoSpeechRecognitionModule.abort();
+      } catch {}
+      recorder.stop().catch(() => {});
+      setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true }).catch(() => {});
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [visible]);
+
+  /** Taşa dokunmak: konuşurken sözünü keser, dururken yeniden dinler, dinlerken turu bitirir. */
+  const onOrbPress = () => {
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
+    const p = phaseRef.current;
+    if (p === 'speaking' || p === 'thinking') {
+      ++session.current;
+      stopAnswer();
+      resetSpeech();
+      try {
+        player.pause();
+      } catch {}
+      startListening();
+    } else if (p === 'listening') {
+      if (native.current) {
+        if (heard) finishNative(heard);
+      } else if (vad.current.spokeAt) endRecording();
+    } else if (p === 'paused' || p === 'error') {
+      setError(null);
+      startListening();
+    }
+  };
+
+  const togglePause = () => {
+    Haptics.selectionAsync().catch(() => {});
+    if (phaseRef.current === 'paused') {
+      startListening();
+      return;
+    }
+    ++session.current;
+    stopAnswer();
+    resetSpeech();
+    try {
+      player.pause();
+    } catch {}
+    try {
+      ExpoSpeechRecognitionModule.abort();
+    } catch {}
+    recorder.stop().catch(() => {});
+    go('paused');
+  };
+
+  const hint =
+    phase === 'listening'
+      ? vad.current.spokeAt
+        ? 'Bitirdiğinizde biraz susun ya da taşa dokunun'
+        : 'Konuşmaya başlayın'
+      : phase === 'speaking' || phase === 'thinking'
+        ? 'Sözünü kesmek için taşa dokunun'
+        : phase === 'paused'
+          ? 'Devam etmek için taşa dokunun'
+          : phase === 'error'
+            ? (error ?? '')
+            : '';
+
+  return (
+    <Modal visible={visible} animationType="fade" onRequestClose={onClose} statusBarTranslucent navigationBarTranslucent>
+      <View style={[styles.root, { backgroundColor: t.bg, paddingTop: insets.top + 8, paddingBottom: insets.bottom + 16 }]}>
+        <View style={styles.top}>
+          <Text style={[styles.model, { color: t.muted }]}>{modelName} · Sesli sohbet</Text>
+        </View>
+
+        <View style={styles.center}>
+          <Pressable onPress={onOrbPress} accessibilityLabel={LABELS[phase]} hitSlop={30}>
+            <Orb phase={phase} level={level} />
+          </Pressable>
+          <Animated.Text key={phase} entering={FadeIn.duration(220)} style={[styles.phase, { color: t.text }]}>
+            {LABELS[phase]}
+            {phase === 'listening' || phase === 'thinking' || phase === 'transcribing' ? '…' : ''}
+          </Animated.Text>
+          <Text style={[styles.hint, { color: phase === 'error' ? t.danger : t.muted }]}>{hint}</Text>
+        </View>
+
+        <View style={styles.transcript}>
+          {heard ? (
+            <Animated.Text entering={FadeIn.duration(200)} numberOfLines={2} style={[styles.heard, { color: t.muted }]}>
+              “{heard}”
+            </Animated.Text>
+          ) : null}
+          {reply ? (
+            <Animated.Text
+              entering={FadeIn.duration(200)}
+              exiting={FadeOut.duration(150)}
+              numberOfLines={4}
+              style={[styles.reply, { color: t.text }]}
+            >
+              {reply.replace(/[*#`_>]/g, '').slice(-260)}
+            </Animated.Text>
+          ) : null}
+        </View>
+
+        <View style={styles.controls}>
+          <Pressable
+            onPress={togglePause}
+            style={({ pressed }) => [styles.ctrl, { backgroundColor: pressed ? t.hover : t.surface2 }]}
+            accessibilityLabel={phase === 'paused' ? 'Devam et' : 'Duraklat'}
+          >
+            <Ionicons name={phase === 'paused' ? 'mic' : 'mic-off'} size={26} color={t.text} />
+          </Pressable>
+          <Pressable
+            onPress={onClose}
+            style={({ pressed }) => [styles.ctrl, { backgroundColor: pressed ? t.accentPressed : t.accent }]}
+            accessibilityLabel="Sesli sohbeti kapat"
+          >
+            <Ionicons name="close" size={28} color={t.accentText} />
+          </Pressable>
+        </View>
+        <Text style={[styles.credit, { color: t.faint }]}>Ses yapay olarak üretilir · Ahenk (CC BY 4.0)</Text>
+      </View>
+    </Modal>
+  );
+}
+
+/** Büyük mihenk taşı: dinlerken sese göre büyür, düşünürken nefes alır, konuşurken izleri sırayla parlar. */
+function Orb({ phase, level }: { phase: Phase; level: SharedValue<number> }) {
+  const t = useTheme();
+  const breathe = useSharedValue(0);
+  const tilt = useSharedValue(-10);
+  const s1 = useSharedValue(1);
+  const s2 = useSharedValue(1);
+  const s3 = useSharedValue(1);
+
+  useEffect(() => {
+    [breathe, s1, s2, s3, tilt].forEach((v) => cancelAnimation(v));
+    if (phase === 'thinking' || phase === 'transcribing' || phase === 'starting') {
+      breathe.value = withRepeat(
+        withSequence(withTiming(1, { duration: 700, easing: ease }), withTiming(0, { duration: 700, easing: ease })),
+        -1,
+      );
+      tilt.value = withTiming(-10, { duration: 300 });
+      [s1, s2, s3].forEach((v) => (v.value = withTiming(1, { duration: 200 })));
+    } else if (phase === 'speaking') {
+      breathe.value = withTiming(0.3, { duration: 300 });
+      tilt.value = withRepeat(
+        withSequence(withTiming(-6, { duration: 900, easing: ease }), withTiming(-13, { duration: 900, easing: ease })),
+        -1,
+      );
+      [s1, s2, s3].forEach((v, i) => {
+        v.value = withDelay(
+          i * 140,
+          withRepeat(withSequence(withTiming(0.35, { duration: 260, easing: ease }), withTiming(1, { duration: 300, easing: ease })), -1),
+        );
+      });
+    } else {
+      breathe.value = withTiming(0, { duration: 300 });
+      tilt.value = withTiming(-10, { duration: 300 });
+      [s1, s2, s3].forEach((v) => (v.value = withTiming(1, { duration: 200 })));
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [phase]);
+
+  const SIZE = 170;
+  const H = SIZE * 0.8;
+  const stone = useAnimatedStyle(() => ({
+    transform: [{ scale: 1 + level.value * 0.22 + breathe.value * 0.07 }, { rotate: `${tilt.value}deg` }],
+  }));
+  const halo = useAnimatedStyle(() => ({
+    opacity: interpolate(level.value, [0, 1], [0, 0.55]) + breathe.value * 0.15,
+    transform: [{ scale: 1.15 + level.value * 0.45 + breathe.value * 0.12 }],
+  }));
+  const bars = [
+    { v: s1, len: 0.3, off: -0.02 },
+    { v: s2, len: 0.44, off: 0.04 },
+    { v: s3, len: 0.22, off: 0.1 },
+  ];
+  const bar = SIZE * 0.075;
+  const gap = SIZE * 0.15;
+
+  return (
+    <View style={{ width: SIZE * 1.9, height: SIZE * 1.9, alignItems: 'center', justifyContent: 'center' }}>
+      <Animated.View
+        style={[{ position: 'absolute', width: SIZE, height: H, borderRadius: H * 0.46, backgroundColor: t.accentSoft }, halo]}
+      />
+      <Animated.View style={[{ width: SIZE, height: H, borderRadius: H * 0.46, backgroundColor: t.text }, stone]}>
+        {bars.map((b, i) => (
+          <Bar
+            key={i}
+            v={b.v}
+            width={SIZE * b.len}
+            height={bar}
+            left={SIZE / 2 + SIZE * b.off - (SIZE * b.len) / 2}
+            top={H / 2 + (i - 1) * gap - bar / 2 + H * 0.02}
+            color={t.accent}
+          />
+        ))}
+      </Animated.View>
+    </View>
+  );
+}
+
+function Bar({
+  v,
+  width,
+  height,
+  left,
+  top,
+  color,
+}: {
+  v: SharedValue<number>;
+  width: number;
+  height: number;
+  left: number;
+  top: number;
+  color: string;
+}) {
+  const style = useAnimatedStyle(() => ({ transform: [{ scaleX: v.value }], opacity: 0.5 + v.value * 0.5 }));
+  return (
+    <Animated.View style={[{ position: 'absolute', width, height, left, top, borderRadius: height / 2, backgroundColor: color }, style]} />
+  );
+}
+
+const styles = StyleSheet.create({
+  root: { flex: 1, paddingHorizontal: 24 },
+  top: { alignItems: 'center', paddingVertical: 10 },
+  model: { fontSize: 14, fontFamily: fonts.sansMedium },
+  center: { flex: 1, alignItems: 'center', justifyContent: 'center' },
+  phase: { fontSize: 30, fontFamily: fonts.serif, marginTop: 6 },
+  hint: { fontSize: 15, fontFamily: fonts.sans, marginTop: 8, textAlign: 'center', minHeight: 20 },
+  transcript: { minHeight: 130, justifyContent: 'flex-end', gap: 10, marginBottom: 18 },
+  heard: { fontSize: 15, fontFamily: fonts.sans, textAlign: 'center' },
+  reply: { fontSize: 18, lineHeight: 26, fontFamily: fonts.serif, textAlign: 'center' },
+  controls: { flexDirection: 'row', justifyContent: 'center', gap: 28 },
+  ctrl: { width: 68, height: 68, borderRadius: 34, alignItems: 'center', justifyContent: 'center' },
+  credit: { fontSize: 11, fontFamily: fonts.sans, textAlign: 'center', marginTop: 14 },
+});

@@ -1,0 +1,47 @@
+[Unit]
+Description=Mihenk PDF katmanı (PDF -> Magibu girdisi, Rust)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/opt/mihenk-pdf/target/release/mihenk-pdf serve
+# MAGIBU_API_KEY buradan gelir
+EnvironmentFile=/etc/mihenk-pdf.env
+Environment=LISTEN=127.0.0.1:8096
+Environment=PDFIUM_DIR=/opt/mihenk-pdf/vendor/pdfium/lib
+Environment=RUST_LOG=info
+Restart=always
+RestartSec=2
+
+DynamicUser=yes
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+CapabilityBoundingSet=
+UMask=0077
+
+# Ayrıştırıcı çocuk süreçlerin kendi rlimit'leri var; bunlar bütün servisin üst sınırı
+MemoryMax=3G
+TasksMax=128
+CPUWeight=200
+Nice=5
+
+[Install]
+WantedBy=multi-user.target

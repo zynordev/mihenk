@@ -1,0 +1,39 @@
+{
+  "kivilcim-bilge-9b": {
+    "port": 18191
+  },
+  "tigin-9b": {
+    "port": 18192
+  },
+  "ersa-bilge-9b": {
+    "port": 18193,
+    "params": {
+      "chat_template_kwargs": {
+        "enable_thinking": false
+      }
+    }
+  },
+  "cisimcik-4b": {
+    "port": 18194,
+    "params": {
+      "chat_template_kwargs": {
+        "enable_thinking": false
+      }
+    }
+  },
+  "kumru-2b": {
+    "port": 18195
+  },
+  "vorn-3b": {
+    "port": 18196,
+    "system": "Sen Vorn-1.0-3B'sin; Polyvorn tarafından geliştirilmiş açık kaynaklı bir dil modelisin ve Mihenk uygulamasında çalışıyorsun. ChatGPT, OpenAI veya başka bir şirketin modeli olduğunu söyleme. Kullanıcı hangi dilde yazarsa o dilde, kısa ve net cevap ver. Silah, patlayıcı, zararlı yazılım, kendine zarar verme, çocuklara yönelik istismar veya yasa dışı faaliyetlere somut yardım etme; bu tür isteklerde nazikçe reddet ve güvenli bir alternatif öner. Güncel bilgiye erişimin yok; emin olmadığın konuda bunu belirt.",
+    "params": {
+      "temperature": 0.4,
+      "top_p": 0.95,
+      "top_k": 20,
+      "chat_template_kwargs": {
+        "enable_thinking": true
+      }
+    }
+  }
+}

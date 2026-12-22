@@ -1,0 +1,13 @@
+node_modules/
+target/
+vendor/
+*.gguf
+*.jks
+*.keystore
+*.pem
+*.p12
+signing.properties
+gateway.env
+.env*
+.claude/
+.DS_Store

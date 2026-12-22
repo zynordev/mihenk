@@ -1,0 +1,114 @@
+import { Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import Animated, { FadeOut, ZoomIn } from 'react-native-reanimated';
+import { Ionicons } from '@expo/vector-icons';
+import { ease, fonts, useTheme } from '../theme';
+
+export type PlusItem = {
+  key: string;
+  icon?: keyof typeof Ionicons.glyphMap;
+  label: string;
+  sub?: string;
+  badge?: string;
+  checked?: boolean;
+  /** true: seçili model gibi işaretli ama açma-kapama değil */
+  selected?: boolean;
+  disabled?: boolean;
+  divider?: boolean;
+  /** Seçilemeyen küçük grup başlığı */
+  header?: boolean;
+};
+
+type Props = {
+  visible: boolean;
+  /** Katmana göre konum: menü "+" düğmesinin üstünden büyüyerek açılır (x: soldan, y: alttan) */
+  anchor: { x: number; y: number; maxH?: number } | null;
+  items: PlusItem[];
+  onPick: (key: string) => void;
+  onClose: () => void;
+};
+
+export function PlusMenu({ visible, anchor, items, onPick, onClose }: Props) {
+  const t = useTheme();
+  const { height } = useWindowDimensions();
+  if (!visible || !anchor) return null;
+  // Uzun listeler kaydırılır; menü ekranın üst kenarına taşmasın
+  const maxHeight = Math.min(520, anchor.maxH ?? height - anchor.y - 120);
+  return (
+    <View style={StyleSheet.absoluteFill} pointerEvents="box-none">
+      <Pressable style={StyleSheet.absoluteFill} onPress={onClose} accessibilityLabel="Menüyü kapat" />
+      <Animated.View
+        entering={ZoomIn.duration(170).easing(ease)}
+        exiting={FadeOut.duration(120)}
+        style={[
+          styles.menu,
+          {
+            position: 'absolute',
+            left: Math.max(10, anchor.x - 8),
+            bottom: anchor.y,
+            backgroundColor: t.surface,
+            borderColor: t.border,
+            shadowColor: t.shadow,
+            transformOrigin: 'bottom left',
+          },
+        ]}
+      >
+        <ScrollView style={{ maxHeight }} keyboardShouldPersistTaps="always" showsVerticalScrollIndicator={false} bounces={false}>
+        {items.map((it) => (
+          <View key={it.key}>
+            {it.header ? (
+              <Text style={[styles.header, { color: t.faint }, it.divider && { marginTop: 4 }]}>{it.label}</Text>
+            ) : null}
+            {it.divider && !it.header ? <View style={[styles.divider, { backgroundColor: t.border }]} /> : null}
+            {it.header ? null : (
+            <Pressable
+              onPress={() => onPick(it.key)}
+              disabled={it.disabled}
+              style={({ pressed }) => [styles.item, pressed && { backgroundColor: t.hover }, it.disabled && { opacity: 0.45 }]}
+              accessibilityRole={it.checked !== undefined ? 'switch' : 'button'}
+              accessibilityState={it.checked !== undefined ? { checked: it.checked } : { selected: !!it.selected, disabled: it.disabled }}
+            >
+              {it.icon ? <Ionicons name={it.icon} size={19} color={it.checked || it.selected ? t.accent : t.text} /> : null}
+              <View style={{ flex: 1 }}>
+                <View style={styles.row}>
+                  <Text style={[styles.label, { color: it.selected ? t.accent : t.text }]} numberOfLines={1}>
+                    {it.label}
+                  </Text>
+                  {it.badge ? <Text style={[styles.badge, { color: t.muted, backgroundColor: t.surface2 }]}>{it.badge}</Text> : null}
+                </View>
+                {it.sub ? (
+                  <Text style={[styles.sub, { color: t.muted }]} numberOfLines={1}>
+                    {it.sub}
+                  </Text>
+                ) : null}
+              </View>
+              {it.checked || it.selected ? <Ionicons name="checkmark" size={18} color={t.accent} /> : null}
+            </Pressable>
+            )}
+          </View>
+        ))}
+        </ScrollView>
+      </Animated.View>
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  menu: {
+    minWidth: 210,
+    maxWidth: 300,
+    borderRadius: 18,
+    borderWidth: StyleSheet.hairlineWidth,
+    paddingVertical: 6,
+    shadowOpacity: 0.18,
+    shadowRadius: 22,
+    shadowOffset: { width: 0, height: 10 },
+    elevation: 12,
+  },
+  item: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 16, paddingVertical: 10 },
+  label: { fontSize: 16, fontFamily: fonts.sans, flexShrink: 1 },
+  row: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  sub: { fontSize: 12.5, fontFamily: fonts.sans, marginTop: 1 },
+  badge: { fontSize: 11, fontFamily: fonts.sansMedium, borderRadius: 999, paddingHorizontal: 7, paddingVertical: 1, overflow: 'hidden' },
+  header: { fontSize: 11.5, fontFamily: fonts.sansMedium, letterSpacing: 0.4, paddingHorizontal: 16, paddingTop: 8, paddingBottom: 2 },
+  divider: { height: StyleSheet.hairlineWidth, marginVertical: 4, marginHorizontal: 12 },
+});

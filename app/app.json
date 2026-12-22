@@ -1,0 +1,67 @@
+{
+  "expo": {
+    "name": "Mihenk",
+    "slug": "mihenk",
+    "scheme": "mihenk",
+    "version": "1.1.0",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "automatic",
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "ai.hkyazilim.app"
+    },
+    "android": {
+      "package": "ai.hkyazilim.app",
+      "versionCode": 2,
+      "adaptiveIcon": {
+        "backgroundColor": "#111214",
+        "foregroundImage": "./assets/android-icon-foreground.png",
+        "backgroundImage": "./assets/android-icon-background.png",
+        "monochromeImage": "./assets/android-icon-monochrome.png"
+      },
+      "softwareKeyboardLayoutMode": "resize",
+      "predictiveBackGestureEnabled": false,
+      "blockedPermissions": [
+        "android.permission.READ_MEDIA_VIDEO",
+        "android.permission.READ_MEDIA_AUDIO",
+        "android.permission.READ_EXTERNAL_STORAGE",
+        "android.permission.WRITE_EXTERNAL_STORAGE",
+        "android.permission.SYSTEM_ALERT_WINDOW"
+      ]
+    },
+    "web": {
+      "favicon": "./assets/favicon.png"
+    },
+    "plugins": [
+      "expo-sqlite",
+      "expo-secure-store",
+      "expo-web-browser",
+      [
+        "expo-splash-screen",
+        {
+          "image": "./assets/splash-icon.png",
+          "imageWidth": 160,
+          "backgroundColor": "#111214"
+        }
+      ],
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "Sohbete görsel eklemek için fotoğraflarınıza erişim gerekir.",
+          "cameraPermission": "Sohbete fotoğraf eklemek için kamerayı kullanır."
+        }
+      ],
+      "expo-font",
+      [
+        "expo-audio",
+        {
+          "microphonePermission": "Sesli sohbette sizi duyabilmek için mikrofona erişir.",
+          "enableBackgroundRecording": false
+        }
+      ],
+      "expo-speech-recognition",
+      "./plugins/withReleaseSigning"
+    ]
+  }
+}
