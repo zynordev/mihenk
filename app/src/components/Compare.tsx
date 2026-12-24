@@ -88,6 +88,7 @@ export function CompareButton({
 export function ComparisonCard({ item, streaming, status, prompt }: { item: Comparison; streaming: boolean; status: string | null; prompt: string }) {
   const t = useTheme();
   const [copied, setCopied] = useState(false);
+  const [showThinking, setShowThinking] = useState(false);
   const m = getModel(item.model);
 
   const copy = async () => {
@@ -103,7 +104,17 @@ export function ComparisonCard({ item, streaming, status, prompt }: { item: Comp
       style={[styles.card, { borderColor: t.border, backgroundColor: t.surface }]}
     >
       <ModelLabel model={item.model} />
-      {streaming && !item.content ? (
+      {item.thinking ? (
+        <Pressable onPress={() => setShowThinking((v) => !v)} style={[styles.thinkBox, { borderColor: t.border }]}>
+          <View style={styles.wait}>
+            <Ionicons name="bulb-outline" size={14} color={t.muted} />
+            <Text style={[styles.label, { color: t.muted }]}>{streaming && !item.content ? 'Düşünüyor…' : 'Düşünme süreci'}</Text>
+            <Ionicons name={showThinking ? 'chevron-up' : 'chevron-down'} size={14} color={t.muted} />
+          </View>
+          {showThinking ? <Text style={[styles.thinkText, { color: t.muted }]}>{item.thinking}</Text> : null}
+        </Pressable>
+      ) : null}
+      {streaming && (!item.content || status === 'Düşünüyor') ? (
         <View style={styles.wait}>
           <BrandMark size={20} pulse />
           <Text style={[styles.label, { color: t.muted }]}>{status || 'Yanıt hazırlanıyor'}…</Text>
@@ -160,5 +171,7 @@ const styles = StyleSheet.create({
   card: { borderWidth: StyleSheet.hairlineWidth, borderRadius: 18, padding: 14, marginTop: 12 },
   name: { fontSize: 13.5, fontFamily: fonts.sansSemi, marginBottom: 6 },
   wait: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingVertical: 4 },
+  thinkBox: { borderWidth: 1, borderRadius: 12, padding: 10, marginBottom: 8 },
+  thinkText: { marginTop: 8, fontSize: 13, lineHeight: 19 },
   copy: { flexDirection: 'row', alignItems: 'center', gap: 6 },
 });

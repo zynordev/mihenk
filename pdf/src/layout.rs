@@ -4,7 +4,7 @@
 //! conservative: when unsure, text stays a paragraph (no information is dropped), and only
 //! content repeated on many pages (running headers, page numbers, logos) is removed.
 
-use crate::clean::{is_page_number, join_lines, normalize, repeat_key};
+use crate::clean::{exact_key, is_page_number, join_lines, normalize, repeat_key};
 use crate::model::{Block, BlockKind, Doc, DocImage, ImageKind, RawChar, RawPage};
 use std::collections::HashMap;
 
@@ -312,7 +312,7 @@ pub fn analyze(pages: Vec<RawPage>, opts: &LayoutOptions) -> Doc {
     }
 
     let mut doc = Doc { title: None, pages: pages.len() as u16, blocks: Vec::new(), images: Vec::new(), scanned: Vec::new(), warnings: Vec::new() };
-    let mut paragraphs_seen: HashMap<String, usize> = HashMap::new();
+    let mut paragraphs_seen: HashMap<String, u16> = HashMap::new();
     // Title: the largest heading on the first page that has text.
     let mut title: Option<(f32, String)> = None;
 
@@ -458,11 +458,13 @@ pub fn analyze(pages: Vec<RawPage>, opts: &LayoutOptions) -> Doc {
         for (_, b) in blocks {
             // Watermarks and boilerplate repeated verbatim across pages are kept once.
             if matches!(b.kind, BlockKind::Para | BlockKind::Item) && b.text.chars().count() > 20 {
-                let k = repeat_key(&b.text);
-                let n = paragraphs_seen.entry(k).or_default();
-                *n += 1;
-                if *n > 1 {
-                    continue;
+                let k = exact_key(&b.text);
+                match paragraphs_seen.get(&k) {
+                    Some(&first_page) if first_page != page_no => continue,
+                    None => {
+                        paragraphs_seen.insert(k, page_no);
+                    }
+                    _ => {}
                 }
             }
             doc.blocks.push(b);
@@ -566,5 +568,31 @@ pub(crate) mod tests {
         let l = all.find("Sol sütun dokuz").unwrap();
         let r = all.find("Sağ sütun bir").unwrap();
         assert!(l < r, "{all}");
+    }
+
+    #[test]
+    fn paragraphs_differing_only_by_numbers_are_kept() {
+        let p1 = page(
+            1,
+            &[
+                (72.0, 740.0, 10.0, "2024 yılı toplam geliri 1.250.000 TL oldu."),
+                (72.0, 680.0, 10.0, "Aynı sayfadaki bu uzun tekrar eden cümle korunur."),
+                (72.0, 620.0, 10.0, "Aynı sayfadaki bu uzun tekrar eden cümle korunur."),
+                (72.0, 540.0, 10.0, "Her sayfada birebir tekrar eden filigran cümlesidir."),
+            ],
+        );
+        let p2 = page(
+            2,
+            &[
+                (72.0, 740.0, 10.0, "2025 yılı toplam geliri 1.840.000 TL oldu."),
+                (72.0, 540.0, 10.0, "Her sayfada birebir tekrar eden filigran cümlesidir."),
+            ],
+        );
+        let doc = analyze(vec![p1, p2], &LayoutOptions::default());
+        let texts: Vec<&str> = doc.blocks.iter().map(|b| b.text.as_str()).collect();
+        assert!(texts.iter().any(|t| t.contains("2024 yılı toplam geliri 1.250.000 TL")), "{texts:?}");
+        assert!(texts.iter().any(|t| t.contains("2025 yılı toplam geliri 1.840.000 TL")), "{texts:?}");
+        assert_eq!(texts.iter().filter(|t| *t == &"Aynı sayfadaki bu uzun tekrar eden cümle korunur.").count(), 2, "{texts:?}");
+        assert_eq!(texts.iter().filter(|t| t.contains("filigran cümlesidir")).count(), 1, "{texts:?}");
     }
 }

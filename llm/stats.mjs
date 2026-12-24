@@ -11,7 +11,9 @@ import crypto from 'node:crypto';
 const DIR = process.env.STATS_DIR || '/var/lib/mihenk-stats';
 const SALT = process.env.STATS_SALT || '';
 const KEEP_DAYS = 90;
+const SUMMARY_TTL_MS = 30_000;
 fs.mkdirSync(DIR, { recursive: true, mode: 0o700 });
+if (!SALT) console.warn('mihenk-llm uyarı: STATS_SALT boş; cihaz ve IP özetleri tahmin edilebilir.');
 
 const day = (d = new Date()) => d.toLocaleDateString('sv-SE', { timeZone: 'Europe/Istanbul' });
 const hash = (v) => (v ? crypto.createHmac('sha256', SALT).update(String(v)).digest('hex').slice(0, 16) : undefined);
@@ -64,8 +66,15 @@ export function recordVisit(page, ref) {
   append(`ziyaret-${day()}.jsonl`, { t: Date.now(), p: pageOf(page), r: refOf(ref) });
 }
 
+let fbQueue = Promise.resolve();
+function enqueueFeedback(fn) {
+  const next = fbQueue.then(fn, fn);
+  fbQueue = next.catch(() => {});
+  return next;
+}
+
 export function recordFeedback(f) {
-  append('degerlendirme.jsonl', {
+  const line = JSON.stringify({
     t: Date.now(),
     ...(f.fid ? { fid: f.fid } : {}),
     model: f.model,
@@ -73,65 +82,110 @@ export function recordFeedback(f) {
     ...(f.comment ? { comment: f.comment } : {}),
     ...(f.prompt ? { prompt: f.prompt, response: f.response } : {}),
     u: hash('d:' + (f.device || '')),
-  });
+  }) + '\n';
+  enqueueFeedback(() => fs.promises.appendFile(path.join(DIR, 'degerlendirme.jsonl'), line, { mode: 0o600 }).catch(() => {}));
 }
 
-function readLines(file) {
+function parseLines(raw) {
+  return raw
+    .split('\n')
+    .filter(Boolean)
+    .map((l) => {
+      try {
+        return JSON.parse(l);
+      } catch {
+        return null;
+      }
+    })
+    .filter(Boolean);
+}
+
+async function readLinesAsync(file) {
   try {
-    return fs
-      .readFileSync(path.join(DIR, file), 'utf8')
-      .split('\n')
-      .filter(Boolean)
-      .map((l) => {
-        try {
-          return JSON.parse(l);
-        } catch {
-          return null;
-        }
-      })
-      .filter(Boolean);
+    return parseLines(await fs.promises.readFile(path.join(DIR, file), 'utf8'));
   } catch {
     return [];
   }
 }
 
-// Eski dosyaları temizle (günde bir)
-function cleanup() {
-  const limit = Date.now() - KEEP_DAYS * 864e5;
-  for (const f of fs.readdirSync(DIR)) {
-    const m = /^(olay|indirme|ziyaret)-(\d{4}-\d{2}-\d{2})\.jsonl$/.exec(f);
-    if (m && Date.parse(m[2]) < limit) fs.rmSync(path.join(DIR, f), { force: true });
-  }
-  const fb = readLines('degerlendirme.jsonl').filter((x) => x.t >= limit);
-  fs.writeFileSync(path.join(DIR, 'degerlendirme.jsonl'), fb.map((x) => JSON.stringify(x)).join('\n') + (fb.length ? '\n' : ''), { mode: 0o600 });
+function feedbackKey(x, idx) {
+  return x.fid ? `${x.u || ''}:${x.fid}` : `${x.t}-${idx}`;
 }
-setTimeout(cleanup, 5000);
-setInterval(cleanup, 864e5);
+
+// Eski dosyaları temizle (günde bir)
+async function cleanup() {
+  const limit = Date.now() - KEEP_DAYS * 864e5;
+  try {
+    const files = await fs.promises.readdir(DIR);
+    for (const f of files) {
+      const m = /^(olay|indirme|ziyaret)-(\d{4}-\d{2}-\d{2})\.jsonl$/.exec(f);
+      if (m && Date.parse(m[2]) < limit) await fs.promises.rm(path.join(DIR, f), { force: true }).catch(() => {});
+    }
+  } catch {}
+  await enqueueFeedback(async () => {
+    const fb = await readLinesAsync('degerlendirme.jsonl');
+    const kept = fb.filter((x) => x.t >= limit);
+    if (kept.length === fb.length) return;
+    const dst = path.join(DIR, 'degerlendirme.jsonl');
+    const tmp = `${dst}.tmp.${process.pid}`;
+    await fs.promises.writeFile(tmp, kept.map((x) => JSON.stringify(x)).join('\n') + (kept.length ? '\n' : ''), { mode: 0o600 });
+    await fs.promises.rename(tmp, dst);
+  }).catch(() => {});
+}
+setTimeout(() => { cleanup(); }, 5000).unref();
+setInterval(() => { cleanup(); }, 864e5).unref();
 
 // Herkese açık özet (widget için): yalnız toplam sayılar; kimlik, özet (hash), metin yok
-export function publicSummary() {
-  const one = (d) => {
-    const ev = readLines(`olay-${d}.jsonl`).filter((e) => !e.aborted);
+let summaryCache = { at: 0, value: null };
+let summaryPending = null;
+
+async function computeSummary() {
+  const one = async (d) => {
+    const [evRaw, vs, dl] = await Promise.all([
+      readLinesAsync(`olay-${d}.jsonl`),
+      readLinesAsync(`ziyaret-${d}.jsonl`),
+      readLinesAsync(`indirme-${d}.jsonl`),
+    ]);
+    const ev = evRaw.filter((e) => !e.aborted);
     return {
       date: d,
       messages: ev.length,
       appMessages: ev.filter((e) => e.src === 'app').length,
       appDevices: new Set(ev.filter((e) => e.src === 'app' && e.u).map((e) => e.u)).size,
-      visits: readLines(`ziyaret-${d}.jsonl`).length,
-      downloads: readLines(`indirme-${d}.jsonl`).length,
+      visits: vs.length,
+      downloads: dl.length,
     };
   };
-  const days = Array.from({ length: 7 }, (_, i) => one(day(new Date(Date.now() - i * 864e5)))).reverse();
+  const dates = Array.from({ length: 7 }, (_, i) => day(new Date(Date.now() - i * 864e5))).reverse();
+  const [days, fbLines] = await Promise.all([Promise.all(dates.map(one)), readLinesAsync('degerlendirme.jsonl')]);
   const since = Date.now() - 7 * 864e5;
   const fb = new Map();
-  for (const x of readLines('degerlendirme.jsonl')) if (x.t >= since) fb.set(x.fid || `${x.t}-${Math.random()}`, x.rating);
+  fbLines.forEach((x, idx) => {
+    if (x.t >= since) fb.set(feedbackKey(x, idx), x.rating);
+  });
   const r = [...fb.values()];
   return { updated: new Date().toISOString(), today: days[6], last7: days, likes7: r.filter((v) => v > 0).length, dislikes7: r.filter((v) => v < 0).length };
 }
 
+export async function publicSummary() {
+  const now = Date.now();
+  if (summaryCache.value && now - summaryCache.at < SUMMARY_TTL_MS) return summaryCache.value;
+  if (!summaryPending) {
+    summaryPending = computeSummary()
+      .then((value) => {
+        summaryCache = { at: Date.now(), value };
+        return value;
+      })
+      .finally(() => {
+        summaryPending = null;
+      });
+  }
+  return summaryPending;
+}
+
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 
-export function panelHtml(days = 14) {
+export async function panelHtml(days = 14) {
   days = Math.min(90, Math.max(1, days));
   const rows = [];
   const allUsers = { app: new Set(), web: new Set() };
@@ -142,9 +196,11 @@ export function panelHtml(days = 14) {
   const refs = {};
   for (let i = 0; i < days; i++) {
     const d = day(new Date(Date.now() - i * 864e5));
-    const ev = readLines(`olay-${d}.jsonl`);
-    const dlL = readLines(`indirme-${d}.jsonl`);
-    const vsL = readLines(`ziyaret-${d}.jsonl`);
+    const [ev, dlL, vsL] = await Promise.all([
+      readLinesAsync(`olay-${d}.jsonl`),
+      readLinesAsync(`indirme-${d}.jsonl`),
+      readLinesAsync(`ziyaret-${d}.jsonl`),
+    ]);
     const dl = dlL.length;
     totDl += dl;
     totVs += vsL.length;
@@ -170,15 +226,15 @@ export function panelHtml(days = 14) {
     }
     rows.push(r);
   }
-  const fb = readLines('degerlendirme.jsonl');
+  const fb = await readLinesAsync('degerlendirme.jsonl');
   const since = Date.now() - days * 864e5;
-  // Aynı değerlendirmenin (fid) önce puanı, sonra ayrıntıları gelir: birleştir
+  // Aynı değerlendirmenin (cihaz + fid) önce puanı, sonra ayrıntıları gelir: birleştir
   const merged = new Map();
-  for (const x of fb) {
-    if (x.t < since) continue;
-    const k = x.fid || `${x.t}-${Math.random()}`;
+  fb.forEach((x, idx) => {
+    if (x.t < since) return;
+    const k = feedbackKey(x, idx);
     merged.set(k, { ...(merged.get(k) || {}), ...x });
-  }
+  });
   const fbRecent = [...merged.values()].sort((a, b) => a.t - b.t);
   for (const f of fbRecent) {
     const m = (byModel[f.model] ||= { n: 0, ok: 0, tokens: 0, sec: 0, wait: 0, up: 0, down: 0 });

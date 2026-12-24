@@ -22,7 +22,7 @@ export type Message = {
   createdAt: number;
 };
 
-export type Comparison = { id: string; model: string; content: string; error?: string | null };
+export type Comparison = { id: string; model: string; content: string; thinking?: string | null; error?: string | null };
 
 let dbPromise: Promise<SQLite.SQLiteDatabase> | null = null;
 
@@ -76,11 +76,32 @@ export async function renameConversation(id: string, title: string) {
 }
 
 export async function deleteConversation(id: string) {
-  await (await db()).runAsync('DELETE FROM conversations WHERE id = ?', id);
+  const d = await db();
+  const msgs = await d.getAllAsync<{ id: string; comparisons: string | null }>(
+    'SELECT id, comparisons FROM messages WHERE conversation_id = ?',
+    id,
+  );
+  const kvKeys: string[] = [`doc:${id}`];
+  for (const m of msgs) {
+    kvKeys.push(`rating:${m.id}`);
+    if (m.comparisons) {
+      try {
+        const list = JSON.parse(m.comparisons) as Comparison[];
+        for (const c of list) if (c?.id) kvKeys.push(`rating:${c.id}`);
+      } catch {}
+    }
+  }
+  await d.runAsync('DELETE FROM conversations WHERE id = ?', id);
+  if (kvKeys.length) {
+    const placeholders = kvKeys.map(() => '?').join(', ');
+    await d.runAsync(`DELETE FROM kv WHERE k IN (${placeholders})`, ...kvKeys);
+  }
 }
 
 export async function deleteAllConversations() {
-  await (await db()).runAsync('DELETE FROM conversations');
+  const d = await db();
+  await d.runAsync('DELETE FROM conversations');
+  await d.runAsync("DELETE FROM kv WHERE k LIKE 'doc:%' OR k LIKE 'rating:%'");
 }
 
 export async function getMessages(conversationId: string): Promise<Message[]> {

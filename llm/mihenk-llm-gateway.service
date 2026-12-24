@@ -8,6 +8,19 @@ WorkingDirectory=/opt/mihenk-llm
 ExecStart=/usr/bin/node /opt/mihenk-llm/server.mjs
 Restart=on-failure
 RestartSec=3
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+UMask=0077
+# Yeni kurulumlarda önerilen ek sertleştirme (mevcut root-sahipli dizinlerin sahipliğini değiştirdikten sonra açın):
+# User=mihenk
+# ProtectSystem=strict
+# ReadWritePaths=/var/lib/mihenk-llm /var/lib/mihenk-stats
 
 [Install]
 WantedBy=multi-user.target

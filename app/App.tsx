@@ -136,6 +136,10 @@ function ChatScreen({ themePref, onTheme }: { themePref: ThemePref; onTheme: (p:
   const deviceId = useRef<string>('');
   const abortRef = useRef<AbortController | null>(null);
   const composerRef = useRef<ComposerHandle>(null);
+  const conversationRef = useRef<Conversation | null>(conversation);
+  conversationRef.current = conversation;
+  const messagesRef = useRef<Message[]>(messages);
+  messagesRef.current = messages;
   const model = getModel(modelId);
 
   const feedbackCache = useRef(new Map<string, { key: string; info: { ask: boolean; model: string; prompt: string } }>());
@@ -206,6 +210,9 @@ function ChatScreen({ themePref, onTheme }: { themePref: ThemePref; onTheme: (p:
 
   const newChat = useCallback(() => {
     abortRef.current?.abort();
+    feedbackCache.current.clear();
+    conversationRef.current = null;
+    messagesRef.current = [];
     setConversation(null);
     setMessages([]);
     setDoc(null);
@@ -214,8 +221,13 @@ function ChatScreen({ themePref, onTheme }: { themePref: ThemePref; onTheme: (p:
 
   const openChat = async (c: Conversation) => {
     abortRef.current?.abort();
+    feedbackCache.current.clear();
+    conversationRef.current = c;
     setConversation(c);
-    setMessages(await db.getMessages(c.id));
+    const loaded = await db.getMessages(c.id);
+    if (conversationRef.current?.id !== c.id) return;
+    messagesRef.current = loaded;
+    setMessages(loaded);
     setDoc(await db.getConversationDoc(c.id));
     if (getModel(c.model).available) setModelId(c.model as ModelId);
     setDrawerOpen(false);
@@ -223,10 +235,17 @@ function ChatScreen({ themePref, onTheme }: { themePref: ThemePref; onTheme: (p:
 
   /** Asistan yanıtını üretir; userMsg zaten veritabanında olmalı. */
   const generate = async (conv: Conversation, prior: Message[], userMsg: Message, image?: string, hooks?: AskHooks, docId?: string) => {
+    const convModel = getModel(conv.model);
+    const effectiveWeb = convModel.supportsWebSearch && webSearch;
+    const effectiveThink = convModel.supportsThinking && thinking;
     const assistant: Message = { id: db.newId(), conversationId: conv.id, role: 'assistant', content: '', model: conv.model, createdAt: Date.now() + 1 };
-    setMessages([...prior, userMsg, assistant]);
+    const nextList = [...prior, userMsg, assistant];
+    if (conversationRef.current?.id === conv.id) {
+      messagesRef.current = nextList;
+      setMessages(nextList);
+    }
     setBusyId(assistant.id);
-    setStatus(webSearch ? 'Web’de aranıyor' : thinking ? 'Düşünüyor' : 'Yanıt hazırlanıyor');
+    setStatus(effectiveWeb ? 'Web’de aranıyor' : effectiveThink ? 'Düşünüyor' : 'Yanıt hazırlanıyor');
 
     const ac = new AbortController();
     abortRef.current = ac;
@@ -237,6 +256,7 @@ function ChatScreen({ themePref, onTheme }: { themePref: ThemePref; onTheme: (p:
 
     const flush = () => {
       flushTimer = null;
+      if (conversationRef.current?.id !== conv.id) return;
       setMessages((ms) => ms.map((m) => (m.id === assistant.id ? { ...m, content, thinking: thought || null, sources } : m)));
     };
     const scheduleFlush = () => {
@@ -246,10 +266,10 @@ function ChatScreen({ themePref, onTheme }: { themePref: ThemePref; onTheme: (p:
     let error: string | null = null;
     try {
       await streamChat(
-        { model: conv.model as ModelId, text: userMsg.content, history: toHistory(prior), webSearch, thinking, image, docId },
+        { model: conv.model as ModelId, text: userMsg.content, history: toHistory(prior), webSearch: effectiveWeb, thinking: effectiveThink, image, docId },
         {
           // Sayaç Magibu içindir; işlemci modellerinin ayrı sınırı var
-          onStart: (d) => d.remaining != null && getModel(conv.model).backend === 'magibu' && setUsage({ remaining: d.remaining, dailyLimit: d.dailyLimit ?? null }),
+          onStart: (d) => d.remaining != null && convModel.backend === 'magibu' && setUsage({ remaining: d.remaining, dailyLimit: d.dailyLimit ?? null }),
           onQueue: (p) => setStatus(`Sırada ${p}. kişisiniz`),
           onDoc: (d) => setStatus(d.partial ? 'Belgenin ilgili bölümleri okunuyor' : 'Belge okunuyor'),
           onSearch: (tool) => setStatus(tool || 'Web’de aranıyor'),
@@ -269,7 +289,7 @@ function ChatScreen({ themePref, onTheme }: { themePref: ThemePref; onTheme: (p:
             scheduleFlush();
           },
           // Sayaç Magibu içindir; işlemci modellerinin ayrı sınırı var
-          onDone: (d) => d.remaining != null && getModel(conv.model).backend === 'magibu' && setUsage({ remaining: d.remaining, dailyLimit: d.dailyLimit ?? null }),
+          onDone: (d) => d.remaining != null && convModel.backend === 'magibu' && setUsage({ remaining: d.remaining, dailyLimit: d.dailyLimit ?? null }),
         },
         deviceId.current,
         ac.signal,
@@ -278,7 +298,7 @@ function ChatScreen({ themePref, onTheme }: { themePref: ThemePref; onTheme: (p:
       error = e instanceof ApiError ? e.message : 'Beklenmeyen bir hata oluştu.';
       // Sunucu PDF'i 1 saat kullanılmayınca siler: kaydı da bırakırız, kullanıcı yeniden ekler
       if (e instanceof ApiError && e.code === 'pdf_expired') {
-        setDoc(null);
+        if (conversationRef.current?.id === conv.id) setDoc(null);
         db.setConversationDoc(conv.id, null).catch(() => {});
       }
     }
@@ -288,13 +308,17 @@ function ChatScreen({ themePref, onTheme }: { themePref: ThemePref; onTheme: (p:
     if (!error) Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
 
     const final: Message = { ...assistant, content, thinking: thought || null, sources, error };
-    setMessages((ms) => ms.map((m) => (m.id === assistant.id ? final : m)));
+    if (conversationRef.current?.id === conv.id) {
+      setMessages((ms) => ms.map((m) => (m.id === assistant.id ? final : m)));
+    }
     await db.saveMessage(final);
     await db.touchConversation(conv.id, conv.model);
     refreshConversations();
-    if (abortRef.current === ac) abortRef.current = null;
-    setBusyId(null);
-    setStatus(null);
+    if (abortRef.current === ac) {
+      abortRef.current = null;
+      setBusyId(null);
+      setStatus(null);
+    }
   };
 
   /** PDF yalnızca Magibu (görsel destekli) modelle kullanılır; işlemci modelleri belgeyi görmez. */
@@ -339,16 +363,20 @@ function ChatScreen({ themePref, onTheme }: { themePref: ThemePref; onTheme: (p:
   };
 
   const send = async (text: string, image?: Attachment, hooks?: AskHooks) => {
+    if (abortRef.current) return;
     const d = activeDoc;
     if (!text && d) text = 'Bu belgeyi özetle.';
     if (!text) return;
-    let conv = conversation;
+    let conv = conversationRef.current;
+    const prior = messagesRef.current;
     if (!conv) {
       conv = await db.createConversation(text.replace(/\s+/g, ' ').slice(0, 48), modelId);
+      conversationRef.current = conv;
       setConversation(conv);
       if (d) await db.setConversationDoc(conv.id, d);
     } else if (conv.model !== modelId) {
       conv = { ...conv, model: modelId };
+      conversationRef.current = conv;
       setConversation(conv);
     }
     const userMsg: Message = {
@@ -361,32 +389,43 @@ function ChatScreen({ themePref, onTheme }: { themePref: ThemePref; onTheme: (p:
       createdAt: Date.now(),
     };
     await db.saveMessage(userMsg);
-    await generate(conv, messages, userMsg, image?.dataUrl, hooks, d?.id);
+    await generate(conv, prior, userMsg, image?.dataUrl, hooks, d?.id);
   };
 
   const retry = async (assistantId: string) => {
-    if (!conversation || busyId) return;
-    const idx = messages.findIndex((m) => m.id === assistantId);
-    const userMsg = messages[idx - 1];
+    const conv = conversationRef.current;
+    const currentMsgs = messagesRef.current;
+    if (!conv || busyId || abortRef.current) return;
+    const idx = currentMsgs.findIndex((m) => m.id === assistantId);
+    const userMsg = currentMsgs[idx - 1];
     if (idx < 1 || userMsg?.role !== 'user') return;
     await db.deleteMessage(assistantId);
     // Görseller yeniden gönderilmez; yeniden oluşturma yalnızca metinle yapılır.
-    await generate({ ...conversation, model: modelId }, messages.slice(0, idx - 1), userMsg, undefined, undefined, userMsg.docName ? activeDoc?.id : undefined);
+    await generate({ ...conv, model: modelId }, currentMsgs.slice(0, idx - 1), userMsg, undefined, undefined, userMsg.docName ? activeDoc?.id : undefined);
   };
+  const retryRef = useRef(retry);
+  retryRef.current = retry;
+  const onRetry = useCallback((id: string) => {
+    retryRef.current(id);
+  }, []);
 
   /** Mihenk: aynı soruyu, aynı geçmişle başka bir modele sorar; cevap ilkinin altında durur. */
   const compare = async (messageId: string, target: ModelId) => {
-    const idx = messages.findIndex((m) => m.id === messageId);
-    const userMsg = messages[idx - 1];
-    if (busyId || idx < 1 || userMsg?.role !== 'user') return;
-    const others = (messages[idx].comparisons ?? []).filter((c) => c.model !== target);
+    const currentMsgs = messagesRef.current;
+    const convId = conversationRef.current?.id;
+    const idx = currentMsgs.findIndex((m) => m.id === messageId);
+    const userMsg = currentMsgs[idx - 1];
+    if (busyId || abortRef.current || idx < 1 || userMsg?.role !== 'user') return;
+    const others = (currentMsgs[idx].comparisons ?? []).filter((c) => c.model !== target);
     const id = db.newId();
     let content = '';
+    let thought = '';
     let error: string | null = null;
     let timer: ReturnType<typeof setTimeout> | null = null;
-    const list = (): db.Comparison[] => [...others, { id, model: target, content, error }];
+    const list = (): db.Comparison[] => [...others, { id, model: target, content, thinking: thought || null, error }];
     const flush = () => {
       timer = null;
+      if (conversationRef.current?.id !== convId) return;
       setMessages((ms) => ms.map((m) => (m.id === messageId ? { ...m, comparisons: list() } : m)));
     };
     const ac = new AbortController();
@@ -400,11 +439,16 @@ function ChatScreen({ themePref, onTheme }: { themePref: ThemePref; onTheme: (p:
     try {
       // Karşılaştırma cevabı modelin kendi bilgisiyle yazılır: web araması ve düşünme kapalı
       await streamChat(
-        { model: target, text: userMsg.content, history: toHistory(messages.slice(0, idx - 1)), webSearch: false, thinking: false },
+        { model: target, text: userMsg.content, history: toHistory(currentMsgs.slice(0, idx - 1)), webSearch: false, thinking: false },
         {
           onStart: onUsage,
           onDone: onUsage,
           onQueue: (n) => setStatus(`Sırada ${n}. kişisiniz`),
+          onThinking: (x) => {
+            thought += x;
+            setStatus('Düşünüyor');
+            if (!timer) timer = setTimeout(flush, 50);
+          },
           onToken: (x) => {
             content += x;
             if (!timer) timer = setTimeout(flush, 50);
@@ -556,7 +600,7 @@ function ChatScreen({ themePref, onTheme }: { themePref: ThemePref; onTheme: (p:
                     message={item}
                     streaming={item.id === busyId}
                     status={item.id === busyId || comparing ? status : null}
-                    onRetry={item.role === 'assistant' && item.id === lastAssistantId && !busyId ? () => retry(item.id) : undefined}
+                    onRetry={item.role === 'assistant' && item.id === lastAssistantId && !busyId ? onRetry : undefined}
                     feedback={item.role === 'assistant' && !item.error && item.id !== busyId ? feedbackFor(item) : undefined}
                     onCompare={comparable ? onCompare : undefined}
                     compareDisabled={!!busyId}
@@ -582,7 +626,7 @@ function ChatScreen({ themePref, onTheme }: { themePref: ThemePref; onTheme: (p:
                 ref={composerRef}
                 model={model}
                 busy={!!busyId}
-                maxChars={maxChars}
+                maxChars={model.backend === 'cpu' ? Math.min(maxChars, 2000) : maxChars}
                 webSearch={webSearch}
                 thinking={thinking}
                 onToggleWeb={toggleWeb}

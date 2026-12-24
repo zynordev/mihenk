@@ -18,6 +18,8 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::process::Command;
 
 const MAGIC: &[u8; 5] = b"MPDF1";
+const MAX_CHILD_STDOUT: u64 = 64 * 1024 * 1024;
+const MAX_CHILD_STDERR: u64 = 4096;
 
 #[derive(Serialize, Deserialize)]
 #[serde(untagged)]
@@ -75,7 +77,7 @@ pub async fn parse_in_child(exe: &Path, pdf: &[u8], limits: &Limits) -> Result<C
     cmd.arg("parse")
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::null())
+        .stderr(std::process::Stdio::piped())
         .kill_on_drop(true)
         .env_clear()
         .env("RUST_LOG", "warn");
@@ -105,7 +107,8 @@ pub async fn parse_in_child(exe: &Path, pdf: &[u8], limits: &Limits) -> Result<C
     }
     let mut child = cmd.spawn().context("spawn parser")?;
     let mut stdin = child.stdin.take().context("stdin")?;
-    let mut stdout = child.stdout.take().context("stdout")?;
+    let stdout = child.stdout.take().context("stdout")?;
+    let stderr = child.stderr.take().context("stderr")?;
 
     let work = async {
         let feed = async {
@@ -113,29 +116,44 @@ pub async fn parse_in_child(exe: &Path, pdf: &[u8], limits: &Limits) -> Result<C
             drop(stdin);
             Ok::<_, std::io::Error>(())
         };
-        let read = async {
-            let mut buf = Vec::with_capacity(pdf.len() / 2 + 4096);
-            stdout.read_to_end(&mut buf).await?;
+        let read_out = async {
+            let mut buf = Vec::with_capacity((pdf.len() / 2 + 4096).min(MAX_CHILD_STDOUT as usize));
+            stdout.take(MAX_CHILD_STDOUT + 1).read_to_end(&mut buf).await?;
             Ok::<_, std::io::Error>(buf)
         };
-        let (f, r) = tokio::join!(feed, read);
+        let read_err = async {
+            let mut err_buf = Vec::new();
+            stderr.take(MAX_CHILD_STDERR).read_to_end(&mut err_buf).await?;
+            Ok::<_, std::io::Error>(err_buf)
+        };
+        let (f, r, e) = tokio::join!(feed, read_out, read_err);
         // A child that dies early closes its stdin: that shows up as a broken pipe, not an error to report.
-        if let Err(e) = f
-            && e.kind() != std::io::ErrorKind::BrokenPipe
+        if let Err(err) = f
+            && err.kind() != std::io::ErrorKind::BrokenPipe
         {
-            return Err(anyhow::Error::from(e));
+            return Err(anyhow::Error::from(err));
         }
         let buf = r?;
+        let err_buf = e.unwrap_or_default();
+        if buf.len() as u64 > MAX_CHILD_STDOUT {
+            let _ = child.kill().await;
+            let _ = child.wait().await;
+            return Ok::<_, anyhow::Error>((buf, err_buf, None));
+        }
         let status = child.wait().await?;
-        Ok::<_, anyhow::Error>((buf, status))
+        Ok::<_, anyhow::Error>((buf, err_buf, Some(status)))
     };
-    let (buf, status) = match tokio::time::timeout(limits.wall, work).await {
+    let (buf, err_buf, status) = match tokio::time::timeout(limits.wall, work).await {
         Ok(r) => r?,
         Err(_) => return Ok(ChildOutcome::Rejected { code: "timeout".into(), pages: None }),
     };
+    let Some(status) = status else {
+        tracing::warn!(limit = MAX_CHILD_STDOUT, "parser child stdout exceeded limit");
+        return Ok(ChildOutcome::Rejected { code: "too_large".into(), pages: None });
+    };
     if !status.success() || buf.len() < 9 {
         // Crashed, killed by an rlimit, or out of memory: the file is the problem, not us.
-        tracing::warn!(?status, "parser child failed");
+        tracing::warn!(?status, stderr = %String::from_utf8_lossy(&err_buf).trim(), "parser child failed");
         return Ok(ChildOutcome::Rejected { code: "corrupt".into(), pages: None });
     }
     decode(&buf)
