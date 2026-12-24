@@ -10,10 +10,12 @@ import { Sheet } from './Sheet';
 import { BrandMark } from './BrandMark';
 import { MODELS, type ModelId, type ModelInfo } from '../models';
 import type { Conversation } from '../db';
-import { ease, fonts, useTheme, type ThemePref } from '../theme';
+import { easeOut, fonts, useTheme, type ThemePref } from '../theme';
 import { LINKS } from '../config';
+import { PressableScale } from './Motion';
 
 const tap = () => Haptics.selectionAsync().catch(() => {});
+const ROW_LAYOUT = LinearTransition.duration(200).easing(easeOut);
 
 export function ModelSheet(props: {
   visible: boolean;
@@ -198,7 +200,7 @@ export function DrawerContent(props: {
           item.type === 'h' ? (
             <Text style={[styles.groupLabel, { color: t.faint }]}>{item.label}</Text>
           ) : (
-            <Animated.View layout={LinearTransition.duration(200).easing(ease)}>
+            <Animated.View layout={ROW_LAYOUT}>
               <Pressable
                 onPress={() => props.onOpen(item.c)}
                 onLongPress={() => confirmDelete(item.c)}
@@ -218,9 +220,9 @@ export function DrawerContent(props: {
       />
 
       <View style={styles.drawerFoot}>
-        <Pressable onPress={props.onSettings} style={[styles.avatar, { backgroundColor: t.surface2 }]} accessibilityLabel="Ayarlar">
+        <PressableScale onPress={props.onSettings} hitSlop={4} activeScale={0.95} style={[styles.avatar, { backgroundColor: t.surface2 }]} accessibilityLabel="Ayarlar">
           <Ionicons name="settings-outline" size={20} color={t.text} />
-        </Pressable>
+        </PressableScale>
         <View style={[styles.search, { backgroundColor: t.surface2 }]}>
           <Ionicons name="search" size={16} color={t.faint} />
           <TextInput
@@ -232,16 +234,18 @@ export function DrawerContent(props: {
             style={[styles.searchInput, { color: t.text }]}
           />
         </View>
-        <Pressable
+        <PressableScale
           onPress={() => {
             tap();
             props.onNew();
           }}
+          hitSlop={4}
+          activeScale={0.95}
           style={({ pressed }) => [styles.avatar, { backgroundColor: pressed ? t.accentPressed : t.accent }]}
           accessibilityLabel="Yeni sohbet"
         >
           <Feather name="edit" size={18} color={t.accentText} />
-        </Pressable>
+        </PressableScale>
       </View>
     </View>
   );
@@ -312,7 +316,7 @@ export function SettingsSheet(props: {
           <>
             <Text style={[styles.section, { color: t.faint }]}>Bugünkü kullanım</Text>
             <View style={[styles.group, { backgroundColor: t.surface, borderColor: t.border, padding: 14 }]}>
-              <Text style={[styles.rowLabel, { color: t.text }]}>
+              <Text style={[styles.rowLabel, { color: t.text, fontVariant: ['tabular-nums'] }]}>
                 {props.remaining} / {props.dailyLimit} mesaj kaldı
               </Text>
               <View style={[styles.bar, { backgroundColor: t.surface2 }]}>

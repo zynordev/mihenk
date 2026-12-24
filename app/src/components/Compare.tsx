@@ -8,11 +8,13 @@ import * as WebBrowser from 'expo-web-browser';
 import { Ionicons } from '@expo/vector-icons';
 import type { Comparison } from '../db';
 import { getModel, MODELS, type ModelId } from '../models';
-import { ease, fonts, useTheme } from '../theme';
+import { easeOut, fonts, useTheme } from '../theme';
 import { BrandMark } from './BrandMark';
 import { Feedback } from './Feedback';
 import { mdRules, mdStyles } from './mdStyles';
-import { usePresence } from './Motion';
+import { PressableScale, usePresence } from './Motion';
+
+const COMPARE_LAYOUT = LinearTransition.duration(180).easing(easeOut);
 
 /** Bu cevapla henüz karşılaştırılmamış modeller (hata verenler yeniden denenebilir). */
 export function compareTargets(ownModel: string, done: Comparison[]) {
@@ -36,11 +38,11 @@ export function CompareButton({
   const targets = compareTargets(ownModel, done);
   const { mounted: chipsMounted, progress: chipsProgress } = usePresence(open && !disabled && targets.length > 1, {
     enterDuration: 180,
-    exitDuration: 160,
+    exitDuration: 140,
   });
   const chipsStyle = useAnimatedStyle(() => ({
-    opacity: chipsProgress.value,
-    transform: [{ translateY: (1 - chipsProgress.value) * -6 }],
+    opacity: chipsProgress.get(),
+    transform: [{ translateY: (1 - chipsProgress.get()) * -6 }],
   }));
   if (!targets.length) return null;
 
@@ -122,7 +124,7 @@ export function ComparisonCard({
 
   return (
     <Animated.View
-      layout={LinearTransition.duration(180).easing(ease)}
+      layout={COMPARE_LAYOUT}
       style={[styles.card, { borderColor: t.border, backgroundColor: t.surface }]}
     >
       <ModelLabel model={item.model} />
@@ -152,16 +154,17 @@ export function ComparisonCard({
           info={{ ask: false, model: m.id, prompt }}
           onInteracted={onInteracted}
           left={
-            <Pressable
+            <PressableScale
               onPress={copy}
-              hitSlop={6}
+              hitSlop={8}
+              activeScale={0.94}
               style={({ pressed }) => [styles.iconBtn, pressed && { backgroundColor: t.hover }]}
               accessibilityRole="button"
               accessibilityLabel={copied ? 'Kopyalandı' : 'Kopyala'}
               accessibilityState={{ selected: copied }}
             >
               <Ionicons name={copied ? 'checkmark' : 'copy-outline'} size={18} color={copied ? t.ok : t.muted} />
-            </Pressable>
+            </PressableScale>
           }
         />
       ) : null}

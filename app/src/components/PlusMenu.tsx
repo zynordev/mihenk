@@ -40,10 +40,10 @@ export function PlusMenu({ visible, anchor, items, onPick, onClose, onExited }: 
   if (items.length) lastItemsRef.current = items;
 
   const active = visible && !!anchor;
-  const { mounted, progress } = usePresence(active, { enterDuration: 190, exitDuration: 180, onExited });
+  const { mounted, progress } = usePresence(active, { enterDuration: 190, exitDuration: 145, onExited });
   const menuStyle = useAnimatedStyle(() => ({
-    opacity: progress.value,
-    transform: [{ translateY: (1 - progress.value) * 8 }, { scale: 0.94 + progress.value * 0.06 }],
+    opacity: progress.get(),
+    transform: [{ translateY: (1 - progress.get()) * 6 }, { scale: 0.95 + progress.get() * 0.05 }],
   }));
 
   const currentAnchor = anchor ?? lastAnchorRef.current;
@@ -80,6 +80,7 @@ export function PlusMenu({ visible, anchor, items, onPick, onClose, onExited }: 
             <Pressable
               onPress={() => onPick(it.key)}
               disabled={it.disabled}
+              pressRetentionOffset={12}
               style={({ pressed }) => [styles.item, pressed && { backgroundColor: t.hover }, it.disabled && { opacity: 0.45 }]}
               accessibilityRole={it.checked !== undefined ? 'switch' : 'button'}
               accessibilityState={it.checked !== undefined ? { checked: it.checked } : { selected: !!it.selected, disabled: it.disabled }}

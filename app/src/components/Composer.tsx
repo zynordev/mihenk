@@ -1,6 +1,7 @@
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState, type ComponentRef } from 'react';
 import { Image, Keyboard, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import Animated, {
+  cancelAnimation,
   LinearTransition,
   useAnimatedStyle,
   useSharedValue,
@@ -12,10 +13,10 @@ import * as Haptics from 'expo-haptics';
 import * as ImagePicker from 'expo-image-picker';
 import { ImageManipulator, SaveFormat } from 'expo-image-manipulator';
 import { MODELS, type ModelId, type ModelInfo } from '../models';
-import { ease, fonts, useTheme } from '../theme';
+import { easeInOut, easeOut, fonts, useTheme } from '../theme';
 import { PlusMenu, type PlusItem } from './PlusMenu';
 import { useOverlay } from './Overlay';
-import { usePresence } from './Motion';
+import { PressableScale, usePresence, useSystemReducedMotion } from './Motion';
 import { useDictation } from '../useDictation';
 import type { DocRef } from '../api';
 
@@ -55,7 +56,7 @@ async function toAttachment(res: ImagePicker.ImagePickerResult): Promise<Attachm
   return { uri: out.uri, dataUrl: `data:image/jpeg;base64,${out.base64}` };
 }
 
-const layout = LinearTransition.duration(220).easing(ease);
+const layout = LinearTransition.duration(200).easing(easeOut);
 
 export const Composer = forwardRef<ComposerHandle, Props>(function Composer(p, ref) {
   const t = useTheme();
@@ -105,15 +106,15 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(p, r
   const lastImageRef = useRef<Attachment | null>(image);
   if (image) lastImageRef.current = image;
   const docVisible = !!doc || uploading;
-  const { mounted: docMounted, progress: docPresence } = usePresence(docVisible, { enterDuration: 180, exitDuration: 160 });
+  const { mounted: docMounted, progress: docPresence } = usePresence(docVisible, { enterDuration: 180, exitDuration: 140 });
   const docStyle = useAnimatedStyle(() => ({
-    opacity: docPresence.value,
-    transform: [{ scale: 0.96 + docPresence.value * 0.04 }],
+    opacity: docPresence.get(),
+    transform: [{ scale: 0.96 + docPresence.get() * 0.04 }],
   }));
-  const { mounted: imgMounted, progress: imgPresence } = usePresence(!!image, { enterDuration: 180, exitDuration: 160 });
+  const { mounted: imgMounted, progress: imgPresence } = usePresence(!!image, { enterDuration: 180, exitDuration: 140 });
   const imgStyle = useAnimatedStyle(() => ({
-    opacity: imgPresence.value,
-    transform: [{ scale: 0.94 + imgPresence.value * 0.06 }],
+    opacity: imgPresence.get(),
+    transform: [{ scale: 0.95 + imgPresence.get() * 0.05 }],
   }));
   const shownDoc = doc ?? lastDocRef.current;
   const shownImage = image ?? lastImageRef.current;
@@ -259,46 +260,51 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(p, r
   useEffect(() => () => showOverlay(null), [showOverlay]);
 
   const PlusBtn = (
-    <Pressable
+    <PressableScale
       ref={plusRef}
       onPress={() => openMenu('plus')}
       hitSlop={6}
+      activeScale={0.95}
       style={({ pressed }) => [styles.round, { borderColor: t.border, backgroundColor: pressed ? t.hover : 'transparent' }]}
       accessibilityLabel="Ekle"
     >
       <Ionicons name="add" size={22} color={t.text} />
-    </Pressable>
+    </PressableScale>
   );
 
   const SendBtn = p.busy ? (
     <View key="stop">
-      <Pressable onPress={p.onStop} style={[styles.send, { backgroundColor: t.text }]} accessibilityLabel="Durdur">
+      <PressableScale onPress={p.onStop} hitSlop={6} activeScale={0.94} style={[styles.send, { backgroundColor: t.text }]} accessibilityLabel="Durdur">
         <Ionicons name="stop" size={16} color={t.bg} />
-      </Pressable>
+      </PressableScale>
     </View>
   ) : !text.trim() && !image && !doc && !uploading && p.model.available && !dictating ? (
     <View key="voice">
-      <Pressable
+      <PressableScale
         onPress={() => {
           tap();
           p.onVoice();
         }}
+        hitSlop={6}
+        activeScale={0.94}
         style={({ pressed }) => [styles.send, { backgroundColor: pressed ? t.accentPressed : t.accent }]}
         accessibilityLabel="Sesli sohbet"
       >
         <Waveform color={t.accentText} />
-      </Pressable>
+      </PressableScale>
     </View>
   ) : (
     <View key="send">
-      <Pressable
+      <PressableScale
         onPress={send}
         disabled={!canSend}
+        hitSlop={6}
+        activeScale={0.94}
         style={({ pressed }) => [styles.send, { backgroundColor: canSend ? (pressed ? t.accentPressed : t.accent) : t.surface2 }]}
         accessibilityLabel="Gönder"
       >
         <Ionicons name="arrow-up" size={20} color={canSend ? t.accentText : t.faint} />
-      </Pressable>
+      </PressableScale>
     </View>
   );
 
@@ -423,7 +429,7 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(p, r
             </Pressable>
             <View style={{ flex: 1 }} />
             {text.length > p.maxChars * 0.8 ? (
-              <Text style={{ color: t.muted, fontSize: 12, fontFamily: fonts.mono }}>
+              <Text style={{ color: t.muted, fontSize: 12, fontFamily: fonts.mono, fontVariant: ['tabular-nums'] }}>
                 {text.length}/{p.maxChars}
               </Text>
             ) : null}
@@ -449,11 +455,16 @@ function Waveform({ color }: { color: string }) {
 
 /** Dinlerken mikrofonun arkasında nefes alan kırmızı daire */
 function ListeningDot({ color, busy }: { color: string; busy: boolean }) {
+  const reduced = useSystemReducedMotion();
   const s = useSharedValue(1);
   useEffect(() => {
-    s.value = withRepeat(withTiming(busy ? 0.9 : 1.12, { duration: busy ? 420 : 700, easing: ease }), -1, true);
-  }, [busy, s]);
-  const st = useAnimatedStyle(() => ({ transform: [{ scale: s.value }] }));
+    cancelAnimation(s);
+    if (reduced) s.set(1);
+    else s.set(withRepeat(withTiming(busy ? 0.92 : 1.12, { duration: busy ? 420 : 700, easing: easeInOut }), -1, true));
+    return () => cancelAnimation(s);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [busy, reduced]);
+  const st = useAnimatedStyle(() => ({ transform: [{ scale: s.get() }] }));
   return <Animated.View style={[StyleSheet.absoluteFill, styles.micDot, { backgroundColor: color, opacity: busy ? 0.6 : 1 }, st]} />;
 }
 
@@ -504,7 +515,7 @@ const styles = StyleSheet.create({
     paddingVertical: 6,
     marginBottom: 8,
   },
-  docText: { fontSize: 14, fontFamily: fonts.sans, flexShrink: 1 },
+  docText: { fontSize: 14, fontFamily: fonts.sans, fontVariant: ['tabular-nums'], flexShrink: 1 },
   docRemove: { width: 24, height: 24, borderRadius: 12, alignItems: 'center', justifyContent: 'center' },
   previewImg: { width: 68, height: 68, borderRadius: 14 },
   removeImg: {

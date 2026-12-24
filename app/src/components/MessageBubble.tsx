@@ -6,13 +6,13 @@ import * as Haptics from 'expo-haptics';
 import * as WebBrowser from 'expo-web-browser';
 import { Ionicons } from '@expo/vector-icons';
 import type { Message } from '../db';
-import Animated, { FadeIn, FadeInDown, LinearTransition } from 'react-native-reanimated';
 import { BrandMark } from './BrandMark';
 import { Feedback, type FeedbackInfo } from './Feedback';
 import { mdRules, mdStyles } from './mdStyles';
 import { CompareButton, ComparisonCard, ModelLabel } from './Compare';
+import { PressableScale } from './Motion';
 import type { ModelId } from '../models';
-import { ease, fonts, useTheme } from '../theme';
+import { fonts, useTheme } from '../theme';
 
 type Props = {
   message: Message;
@@ -50,33 +50,35 @@ function MessageBubbleImpl({ message, streaming, status, onRetry, feedback, onFe
 
   const actionButtons = (
     <>
-      <Pressable
+      <PressableScale
         onPress={copy}
-        hitSlop={6}
+        hitSlop={8}
+        activeScale={0.94}
         style={({ pressed }) => [styles.iconBtn, pressed && { backgroundColor: t.hover }]}
         accessibilityRole="button"
         accessibilityLabel={copied ? 'Kopyalandı' : 'Kopyala'}
         accessibilityState={{ selected: copied }}
       >
         <Ionicons name={copied ? 'checkmark' : 'copy-outline'} size={18} color={copied ? t.ok : t.muted} />
-      </Pressable>
+      </PressableScale>
       {onRetry ? (
-        <Pressable
+        <PressableScale
           onPress={onRetry}
-          hitSlop={6}
+          hitSlop={8}
+          activeScale={0.94}
           style={({ pressed }) => [styles.iconBtn, pressed && { backgroundColor: t.hover }]}
           accessibilityRole="button"
           accessibilityLabel="Yeniden oluştur"
         >
           <Ionicons name="refresh" size={18} color={t.muted} />
-        </Pressable>
+        </PressableScale>
       ) : null}
     </>
   );
 
   if (message.role === 'user') {
     return (
-      <Animated.View entering={FadeInDown.duration(240).easing(ease)} style={styles.userRow}>
+      <View style={styles.userRow}>
         {message.imageUri ? <Image source={{ uri: message.imageUri }} style={styles.userImage} /> : null}
         {message.docName ? (
           <View style={styles.userDoc}>
@@ -91,12 +93,12 @@ function MessageBubbleImpl({ message, streaming, status, onRetry, feedback, onFe
             {message.content}
           </Text>
         </View>
-      </Animated.View>
+      </View>
     );
   }
 
   return (
-    <Animated.View entering={FadeIn.duration(220)} layout={LinearTransition.duration(180).easing(ease)} style={styles.assistantRow}>
+    <View style={styles.assistantRow}>
       {message.thinking ? (
         <Pressable onPress={() => setShowThinking((v) => !v)} style={[styles.thinkBox, { borderColor: t.border }]}>
           <View style={styles.inline}>
@@ -109,10 +111,10 @@ function MessageBubbleImpl({ message, streaming, status, onRetry, feedback, onFe
       ) : null}
 
       {streaming && (!message.content || status === 'Düşünüyor') ? (
-        <Animated.View entering={FadeIn.duration(200)} style={[styles.inline, { paddingVertical: 6 }]}>
+        <View style={[styles.inline, { paddingVertical: 6 }]}>
           <BrandMark size={22} pulse />
           <Text style={[styles.small, { color: t.muted }]}>{status || 'Yanıt hazırlanıyor'}…</Text>
-        </Animated.View>
+        </View>
       ) : null}
 
       {message.comparisons?.length && feedback ? <ModelLabel model={feedback.model} /> : null}
@@ -176,7 +178,7 @@ function MessageBubbleImpl({ message, streaming, status, onRetry, feedback, onFe
           <View style={styles.actions}>{actionButtons}</View>
         )
       ) : null}
-    </Animated.View>
+    </View>
   );
 }
 

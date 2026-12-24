@@ -29,7 +29,7 @@ import { Drawer } from './src/components/Drawer';
 import { BrandMark } from './src/components/BrandMark';
 import { VoiceMode, type AskHooks } from './src/components/VoiceMode';
 import { OverlayContext } from './src/components/Overlay';
-import { usePresence } from './src/components/Motion';
+import { PressableScale, usePresence } from './src/components/Motion';
 
 SplashScreen.preventAutoHideAsync().catch(() => {});
 
@@ -142,16 +142,16 @@ function ChatScreen({ themePref, onTheme }: { themePref: ThemePref; onTheme: (p:
 
   const lastToastRef = useRef<string | null>(toast);
   if (toast) lastToastRef.current = toast;
-  const { mounted: toastMounted, progress: toastProgress } = usePresence(!!toast, { enterDuration: 180, exitDuration: 190 });
+  const { mounted: toastMounted, progress: toastProgress } = usePresence(!!toast, { enterDuration: 240, exitDuration: 180 });
   const toastStyle = useAnimatedStyle(() => ({
-    opacity: toastProgress.value,
-    transform: [{ translateY: (1 - toastProgress.value) * 8 }],
+    opacity: toastProgress.get(),
+    transform: [{ translateY: (1 - toastProgress.get()) * 8 }],
   }));
 
-  const { mounted: suggestionsMounted, progress: suggestionsProgress } = usePresence(!keyboardOpen, { enterDuration: 200, exitDuration: 160 });
+  const { mounted: suggestionsMounted, progress: suggestionsProgress } = usePresence(!keyboardOpen, { enterDuration: 200, exitDuration: 150 });
   const suggestionsStyle = useAnimatedStyle(() => ({
-    opacity: suggestionsProgress.value,
-    transform: [{ translateY: (1 - suggestionsProgress.value) * 8 }],
+    opacity: suggestionsProgress.get(),
+    transform: [{ translateY: (1 - suggestionsProgress.get()) * 8 }],
   }));
 
   const feedbackCache = useRef(new Map<string, { key: string; info: { ask: boolean; model: string; prompt: string } }>());
@@ -492,17 +492,18 @@ function ChatScreen({ themePref, onTheme }: { themePref: ThemePref; onTheme: (p:
       }
     >
       <View style={[styles.header, { paddingTop: insets.top + 4 }]}>
-        <Pressable
+        <PressableScale
           onPress={() => {
             Keyboard.dismiss();
             setDrawerOpen(true);
           }}
-          hitSlop={10}
+          hitSlop={6}
+          activeScale={0.94}
           style={({ pressed }) => [styles.headerBtn, pressed && { backgroundColor: t.hover }]}
           accessibilityLabel="Sohbetler"
         >
           <Ionicons name="reorder-two-outline" size={28} color={t.text} />
-        </Pressable>
+        </PressableScale>
         {!empty ? (
           <Text numberOfLines={1} style={[styles.headerTitle, { color: t.text }]}>
             {conversation?.title ?? ''}
@@ -510,15 +511,16 @@ function ChatScreen({ themePref, onTheme }: { themePref: ThemePref; onTheme: (p:
         ) : (
           <View style={{ flex: 1 }} />
         )}
-        <Pressable
+        <PressableScale
           onPress={newChat}
           disabled={empty}
-          hitSlop={10}
+          hitSlop={6}
+          activeScale={0.94}
           style={({ pressed }) => [styles.headerBtn, { opacity: empty ? 0 : 1 }, pressed && { backgroundColor: t.hover }]}
           accessibilityLabel="Yeni sohbet"
         >
           <Feather name="edit" size={20} color={t.text} />
-        </Pressable>
+        </PressableScale>
       </View>
 
       <OverlayContext.Provider value={overlayApi}>
