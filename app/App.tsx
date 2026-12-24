@@ -210,6 +210,9 @@ function ChatScreen({ themePref, onTheme }: { themePref: ThemePref; onTheme: (p:
 
   const newChat = useCallback(() => {
     abortRef.current?.abort();
+    abortRef.current = null;
+    setBusyId(null);
+    setStatus(null);
     feedbackCache.current.clear();
     conversationRef.current = null;
     messagesRef.current = [];
@@ -221,6 +224,9 @@ function ChatScreen({ themePref, onTheme }: { themePref: ThemePref; onTheme: (p:
 
   const openChat = async (c: Conversation) => {
     abortRef.current?.abort();
+    abortRef.current = null;
+    setBusyId(null);
+    setStatus(null);
     feedbackCache.current.clear();
     conversationRef.current = c;
     setConversation(c);
@@ -519,9 +525,9 @@ function ChatScreen({ themePref, onTheme }: { themePref: ThemePref; onTheme: (p:
           <Ionicons name="reorder-two-outline" size={28} color={t.text} />
         </Pressable>
         {!empty ? (
-          <Animated.Text entering={FadeIn.duration(200)} numberOfLines={1} style={[styles.headerTitle, { color: t.text }]}>
+          <Text numberOfLines={1} style={[styles.headerTitle, { color: t.text }]}>
             {conversation?.title ?? ''}
-          </Animated.Text>
+          </Text>
         ) : (
           <View style={{ flex: 1 }} />
         )}
@@ -583,7 +589,6 @@ function ChatScreen({ themePref, onTheme }: { themePref: ThemePref; onTheme: (p:
             ) : (
               <Animated.FlatList
                 key="list"
-                entering={FadeIn.duration(200)}
                 inverted
                 data={reversed}
                 keyExtractor={(m) => m.id}
