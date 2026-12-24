@@ -2,8 +2,6 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Modal, Pressable, StyleSheet, Text, View } from 'react-native';
 import Animated, {
   cancelAnimation,
-  FadeIn,
-  FadeOut,
   interpolate,
   useAnimatedStyle,
   useSharedValue,
@@ -21,6 +19,7 @@ import { AudioModule, RecordingPresets, setAudioModeAsync, useAudioPlayer, useAu
 import { ExpoSpeechRecognitionModule, useSpeechRecognitionEvent } from 'expo-speech-recognition';
 import { SentenceSplitter, speakable, synthesize, transcribe, VoiceError } from '../voice';
 import { ease, fonts, useTheme } from '../theme';
+import { usePresence } from './Motion';
 
 export type AskHooks = { onToken: (t: string) => void; onEnd: (error: string | null) => void };
 
@@ -448,9 +447,17 @@ export function VoiceMode({ visible, modelName, onClose, ask, stopAnswer }: Prop
             ? (error ?? '')
             : '';
 
+  const { mounted, progress } = usePresence(visible, { enterDuration: 220, exitDuration: 200 });
+  const modalStyle = useAnimatedStyle(() => ({
+    opacity: progress.value,
+    transform: [{ scale: 0.97 + progress.value * 0.03 }],
+  }));
+
+  if (!mounted) return null;
+
   return (
-    <Modal visible={visible} animationType="fade" onRequestClose={onClose} statusBarTranslucent navigationBarTranslucent>
-      <View style={[styles.root, { backgroundColor: t.bg, paddingTop: insets.top + 8, paddingBottom: insets.bottom + 16 }]}>
+    <Modal visible transparent animationType="none" onRequestClose={onClose} statusBarTranslucent navigationBarTranslucent>
+      <Animated.View style={[styles.root, { backgroundColor: t.bg, paddingTop: insets.top + 8, paddingBottom: insets.bottom + 16 }, modalStyle]}>
         <View style={styles.top}>
           <Text style={[styles.model, { color: t.muted }]}>{modelName} · Sesli sohbet</Text>
         </View>
@@ -459,28 +466,23 @@ export function VoiceMode({ visible, modelName, onClose, ask, stopAnswer }: Prop
           <Pressable onPress={onOrbPress} accessibilityLabel={LABELS[phase]} hitSlop={30}>
             <Orb phase={phase} level={level} />
           </Pressable>
-          <Animated.Text key={phase} entering={FadeIn.duration(220)} style={[styles.phase, { color: t.text }]}>
+          <Text key={phase} style={[styles.phase, { color: t.text }]}>
             {LABELS[phase]}
             {phase === 'listening' || phase === 'thinking' || phase === 'transcribing' ? '…' : ''}
-          </Animated.Text>
+          </Text>
           <Text style={[styles.hint, { color: phase === 'error' ? t.danger : t.muted }]}>{hint}</Text>
         </View>
 
         <View style={styles.transcript}>
           {heard ? (
-            <Animated.Text entering={FadeIn.duration(200)} numberOfLines={2} style={[styles.heard, { color: t.muted }]}>
+            <Text numberOfLines={2} style={[styles.heard, { color: t.muted }]}>
               “{heard}”
-            </Animated.Text>
+            </Text>
           ) : null}
           {reply ? (
-            <Animated.Text
-              entering={FadeIn.duration(200)}
-              exiting={FadeOut.duration(150)}
-              numberOfLines={4}
-              style={[styles.reply, { color: t.text }]}
-            >
+            <Text numberOfLines={4} style={[styles.reply, { color: t.text }]}>
               {reply.replace(/[*#`_>]/g, '').slice(-260)}
-            </Animated.Text>
+            </Text>
           ) : null}
         </View>
 
@@ -501,7 +503,7 @@ export function VoiceMode({ visible, modelName, onClose, ask, stopAnswer }: Prop
           </Pressable>
         </View>
         <Text style={[styles.credit, { color: t.faint }]}>Ses yapay olarak üretilir · Ahenk (CC BY 4.0)</Text>
-      </View>
+      </Animated.View>
     </Modal>
   );
 }

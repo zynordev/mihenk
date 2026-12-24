@@ -1,4 +1,4 @@
-import { memo, useState } from 'react';
+import { memo, useMemo, useState } from 'react';
 import { Image, Pressable, StyleSheet, Text, View } from 'react-native';
 import Markdown from 'react-native-markdown-display';
 import * as Clipboard from 'expo-clipboard';
@@ -9,7 +9,7 @@ import type { Message } from '../db';
 import Animated, { FadeIn, FadeInDown, LinearTransition } from 'react-native-reanimated';
 import { BrandMark } from './BrandMark';
 import { Feedback, type FeedbackInfo } from './Feedback';
-import { mdStyles } from './mdStyles';
+import { mdRules, mdStyles } from './mdStyles';
 import { CompareButton, ComparisonCard, ModelLabel } from './Compare';
 import type { ModelId } from '../models';
 import { ease, fonts, useTheme } from '../theme';
@@ -21,6 +21,7 @@ type Props = {
   onRetry?: () => void;
   /** Yalnız tamamlanmış asistan cevaplarında: değerlendirme */
   feedback?: FeedbackInfo;
+  onFeedbackInteracted?: () => void;
   /** Verilirse cevabın altında "… ile karşılaştır" düğmesi çıkar */
   onCompare?: (messageId: string, model: ModelId) => void;
   compareDisabled?: boolean;
@@ -28,10 +29,12 @@ type Props = {
   compareBusyId?: string | null;
 };
 
-function MessageBubbleImpl({ message, streaming, status, onRetry, feedback, onCompare, compareDisabled, compareBusyId }: Props) {
+function MessageBubbleImpl({ message, streaming, status, onRetry, feedback, onFeedbackInteracted, onCompare, compareDisabled, compareBusyId }: Props) {
   const t = useTheme();
   const [showThinking, setShowThinking] = useState(false);
   const [copied, setCopied] = useState(false);
+  const markdownStyles = useMemo(() => mdStyles(t), [t]);
+  const markdownRules = useMemo(() => mdRules(t), [t]);
 
   const openLink = (url: string) => {
     WebBrowser.openBrowserAsync(url).catch(() => {});
@@ -47,14 +50,25 @@ function MessageBubbleImpl({ message, streaming, status, onRetry, feedback, onCo
 
   const actionButtons = (
     <>
-      <Pressable onPress={copy} hitSlop={8} style={styles.inline} accessibilityLabel="Kopyala">
-        <Ionicons name={copied ? 'checkmark' : 'copy-outline'} size={16} color={t.muted} />
-        <Text style={[styles.small, { color: t.muted }]}>{copied ? 'Kopyalandı' : 'Kopyala'}</Text>
+      <Pressable
+        onPress={copy}
+        hitSlop={6}
+        style={({ pressed }) => [styles.iconBtn, pressed && { backgroundColor: t.hover }]}
+        accessibilityRole="button"
+        accessibilityLabel={copied ? 'Kopyalandı' : 'Kopyala'}
+        accessibilityState={{ selected: copied }}
+      >
+        <Ionicons name={copied ? 'checkmark' : 'copy-outline'} size={18} color={copied ? t.ok : t.muted} />
       </Pressable>
       {onRetry ? (
-        <Pressable onPress={onRetry} hitSlop={8} style={styles.inline} accessibilityLabel="Yeniden oluştur">
-          <Ionicons name="refresh" size={16} color={t.muted} />
-          <Text style={[styles.small, { color: t.muted }]}>Yeniden</Text>
+        <Pressable
+          onPress={onRetry}
+          hitSlop={6}
+          style={({ pressed }) => [styles.iconBtn, pressed && { backgroundColor: t.hover }]}
+          accessibilityRole="button"
+          accessibilityLabel="Yeniden oluştur"
+        >
+          <Ionicons name="refresh" size={18} color={t.muted} />
         </Pressable>
       ) : null}
     </>
@@ -72,11 +86,11 @@ function MessageBubbleImpl({ message, streaming, status, onRetry, feedback, onCo
             </Text>
           </View>
         ) : null}
-        <Pressable onLongPress={copy} style={[styles.userBubble, { backgroundColor: t.userBubble }]}>
-          <Text selectable style={{ color: t.userText, fontSize: 16.5, lineHeight: 24, fontFamily: fonts.sans }}>
+        <View style={[styles.userBubble, { backgroundColor: t.userBubble }]}>
+          <Text selectable selectionColor={t.selection} style={{ color: t.userText, fontSize: 17, lineHeight: 25, fontFamily: fonts.sans }}>
             {message.content}
           </Text>
-        </Pressable>
+        </View>
       </Animated.View>
     );
   }
@@ -103,7 +117,7 @@ function MessageBubbleImpl({ message, streaming, status, onRetry, feedback, onCo
 
       {message.comparisons?.length && feedback ? <ModelLabel model={feedback.model} /> : null}
       {message.content ? (
-        <Markdown style={mdStyles(t)} onLinkPress={openLink}>
+        <Markdown style={markdownStyles} rules={markdownRules} onLinkPress={openLink}>
           {message.content}
         </Markdown>
       ) : null}
@@ -138,9 +152,16 @@ function MessageBubbleImpl({ message, streaming, status, onRetry, feedback, onCo
 
       {!streaming && message.content ? (
         feedback ? (
-          <Feedback messageId={message.id} response={message.content} info={feedback} left={actionButtons}>
+          <Feedback messageId={message.id} response={message.content} info={feedback} onInteracted={onFeedbackInteracted} left={actionButtons}>
             {message.comparisons?.map((c) => (
-              <ComparisonCard key={c.id} item={c} streaming={c.id === compareBusyId} status={status ?? null} prompt={feedback.prompt} />
+              <ComparisonCard
+                key={c.id}
+                item={c}
+                streaming={c.id === compareBusyId}
+                status={status ?? null}
+                prompt={feedback.prompt}
+                onInteracted={onFeedbackInteracted}
+              />
             ))}
             {onCompare ? (
               <CompareButton
@@ -162,17 +183,18 @@ function MessageBubbleImpl({ message, streaming, status, onRetry, feedback, onCo
 export const MessageBubble = memo(MessageBubbleImpl);
 
 const styles = StyleSheet.create({
-  userRow: { alignItems: 'flex-end', marginVertical: 6, gap: 6 },
-  userBubble: { maxWidth: '85%', borderRadius: 22, borderBottomRightRadius: 8, paddingHorizontal: 16, paddingVertical: 11 },
+  userRow: { alignItems: 'flex-end', marginVertical: 8, gap: 6 },
+  userBubble: { maxWidth: '84%', borderRadius: 22, borderBottomRightRadius: 8, paddingHorizontal: 17, paddingVertical: 12 },
   userImage: { width: 180, height: 180, borderRadius: 14 },
   userDoc: { flexDirection: 'row', alignItems: 'center', gap: 4, maxWidth: '80%' },
-  assistantRow: { marginVertical: 8 },
+  assistantRow: { marginVertical: 10 },
   inline: { flexDirection: 'row', alignItems: 'center', gap: 6 },
-  small: { fontSize: 13.5, fontFamily: fonts.sans },
-  thinkBox: { borderWidth: 1, borderRadius: 12, padding: 10, marginBottom: 8 },
-  thinkText: { marginTop: 8, fontSize: 13, lineHeight: 19 },
-  sources: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: 2 },
-  sourceChip: { borderWidth: 1, borderRadius: 999, paddingHorizontal: 10, paddingVertical: 5 },
-  errorBox: { flexDirection: 'row', alignItems: 'center', gap: 10, borderWidth: 1, borderRadius: 12, padding: 10, marginTop: 4 },
-  actions: { flexDirection: 'row', gap: 18, marginTop: 2 },
+  small: { fontSize: 13.5, lineHeight: 19, fontFamily: fonts.sans },
+  thinkBox: { borderWidth: StyleSheet.hairlineWidth, borderRadius: 14, paddingHorizontal: 12, paddingVertical: 10, marginBottom: 10 },
+  thinkText: { marginTop: 8, fontSize: 14, lineHeight: 21, fontFamily: fonts.sans },
+  sources: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: 6 },
+  sourceChip: { borderWidth: StyleSheet.hairlineWidth, borderRadius: 999, paddingHorizontal: 11, paddingVertical: 6 },
+  errorBox: { flexDirection: 'row', alignItems: 'center', gap: 10, borderWidth: 1, borderRadius: 12, padding: 12, marginTop: 6 },
+  actions: { flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 6, marginLeft: -7 },
+  iconBtn: { width: 32, height: 32, borderRadius: 16, alignItems: 'center', justifyContent: 'center' },
 });

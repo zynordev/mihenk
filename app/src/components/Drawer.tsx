@@ -1,9 +1,10 @@
 import { useEffect, type ReactNode } from 'react';
 import { BackHandler, Pressable, StyleSheet, useWindowDimensions, View } from 'react-native';
-import Animated, { interpolate, useAnimatedStyle, useSharedValue, withSpring } from 'react-native-reanimated';
+import Animated, { interpolate, useAnimatedStyle, useSharedValue, withSpring, withTiming } from 'react-native-reanimated';
 import { scheduleOnRN } from 'react-native-worklets';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
-import { spring, useTheme } from '../theme';
+import { ease, spring, useTheme } from '../theme';
+import { useSystemReducedMotion } from './Motion';
 
 type Props = { open: boolean; onOpenChange: (open: boolean) => void; drawer: ReactNode; children: ReactNode };
 
@@ -11,14 +12,17 @@ type Props = { open: boolean; onOpenChange: (open: boolean) => void; drawer: Rea
 export function Drawer({ open, onOpenChange, drawer, children }: Props) {
   const t = useTheme();
   const { width } = useWindowDimensions();
+  const reduced = useSystemReducedMotion();
   const W = Math.min(width * 0.84, 360);
   const x = useSharedValue(open ? W : 0);
   const start = useSharedValue(0);
 
   useEffect(() => {
-    x.value = withSpring(open ? W : 0, { ...spring, overshootClamping: true });
+    if (reduced) x.value = open ? W : 0;
+    else if (open) x.value = withSpring(W, { ...spring, overshootClamping: true });
+    else x.value = withTiming(0, { duration: 220, easing: ease });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, W]);
+  }, [open, W, reduced]);
 
   useEffect(() => {
     if (!open) return;

@@ -21,6 +21,7 @@ const light = {
   accent: '#E30613', // --kirmizi
   accentPressed: '#C20510',
   accentSoft: 'rgba(227, 6, 19, 0.08)',
+  selection: 'rgba(227, 6, 19, 0.20)',
   accentText: '#FFFFFF',
   userBubble: '#ECEAE4',
   userText: '#111214',
@@ -48,6 +49,7 @@ const dark: typeof light = {
   accent: '#E30613',
   accentPressed: '#C20510',
   accentSoft: 'rgba(227, 6, 19, 0.14)',
+  selection: 'rgba(227, 6, 19, 0.32)',
   accentText: '#FFFFFF',
   userBubble: '#1F2024',
   userText: '#F4F3F0',

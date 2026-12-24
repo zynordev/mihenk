@@ -1,7 +1,9 @@
+import { useRef } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
-import Animated, { FadeOut, ZoomIn } from 'react-native-reanimated';
+import Animated, { useAnimatedStyle } from 'react-native-reanimated';
 import { Ionicons } from '@expo/vector-icons';
-import { ease, fonts, useTheme } from '../theme';
+import { fonts, useTheme } from '../theme';
+import { usePresence } from './Motion';
 
 export type PlusItem = {
   key: string;
@@ -25,35 +27,50 @@ type Props = {
   items: PlusItem[];
   onPick: (key: string) => void;
   onClose: () => void;
+  /** Kapanış animasyonu tamamen bitince çağrılır (overlay temizliği için). */
+  onExited?: () => void;
 };
 
-export function PlusMenu({ visible, anchor, items, onPick, onClose }: Props) {
+export function PlusMenu({ visible, anchor, items, onPick, onClose, onExited }: Props) {
   const t = useTheme();
   const { height } = useWindowDimensions();
-  if (!visible || !anchor) return null;
+  const lastAnchorRef = useRef(anchor);
+  const lastItemsRef = useRef(items);
+  if (anchor) lastAnchorRef.current = anchor;
+  if (items.length) lastItemsRef.current = items;
+
+  const active = visible && !!anchor;
+  const { mounted, progress } = usePresence(active, { enterDuration: 190, exitDuration: 180, onExited });
+  const menuStyle = useAnimatedStyle(() => ({
+    opacity: progress.value,
+    transform: [{ translateY: (1 - progress.value) * 8 }, { scale: 0.94 + progress.value * 0.06 }],
+  }));
+
+  const currentAnchor = anchor ?? lastAnchorRef.current;
+  const currentItems = active ? items : lastItemsRef.current;
+  if (!mounted || !currentAnchor) return null;
   // Uzun listeler kaydırılır; menü ekranın üst kenarına taşmasın
-  const maxHeight = Math.min(520, anchor.maxH ?? height - anchor.y - 120);
+  const maxHeight = Math.min(520, currentAnchor.maxH ?? height - currentAnchor.y - 120);
   return (
-    <View style={StyleSheet.absoluteFill} pointerEvents="box-none">
+    <View style={StyleSheet.absoluteFill} pointerEvents={active ? 'box-none' : 'none'}>
       <Pressable style={StyleSheet.absoluteFill} onPress={onClose} accessibilityLabel="Menüyü kapat" />
       <Animated.View
-        entering={ZoomIn.duration(170).easing(ease)}
-        exiting={FadeOut.duration(120)}
         style={[
           styles.menu,
           {
             position: 'absolute',
-            left: Math.max(10, anchor.x - 8),
-            bottom: anchor.y,
+            left: Math.max(10, currentAnchor.x - 8),
+            bottom: currentAnchor.y,
             backgroundColor: t.surface,
             borderColor: t.border,
             shadowColor: t.shadow,
             transformOrigin: 'bottom left',
           },
+          menuStyle,
         ]}
       >
         <ScrollView style={{ maxHeight }} keyboardShouldPersistTaps="always" showsVerticalScrollIndicator={false} bounces={false}>
-        {items.map((it) => (
+        {currentItems.map((it) => (
           <View key={it.key}>
             {it.header ? (
               <Text style={[styles.header, { color: t.faint }, it.divider && { marginTop: 4 }]}>{it.label}</Text>

@@ -1,8 +1,8 @@
 import { useMemo, useState } from 'react';
 import { Alert, FlatList, Linking, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
-import Animated, { FadeIn, LinearTransition } from 'react-native-reanimated';
+import Animated, { LinearTransition } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Ionicons } from '@expo/vector-icons';
+import { Feather, Ionicons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
 import * as WebBrowser from 'expo-web-browser';
 import Constants from 'expo-constants';
@@ -194,14 +194,11 @@ export function DrawerContent(props: {
         ListEmptyComponent={
           <Text style={[styles.empty, { color: t.muted }]}>{q ? 'Eşleşen sohbet yok.' : 'Henüz sohbet yok. İlk sorunuzu sorun!'}</Text>
         }
-        renderItem={({ item, index }) =>
+        renderItem={({ item }) =>
           item.type === 'h' ? (
             <Text style={[styles.groupLabel, { color: t.faint }]}>{item.label}</Text>
           ) : (
-            <Animated.View
-              entering={FadeIn.duration(180).delay(Math.min(index, 12) * 18)}
-              layout={LinearTransition.duration(200).easing(ease)}
-            >
+            <Animated.View layout={LinearTransition.duration(200).easing(ease)}>
               <Pressable
                 onPress={() => props.onOpen(item.c)}
                 onLongPress={() => confirmDelete(item.c)}
@@ -243,7 +240,7 @@ export function DrawerContent(props: {
           style={({ pressed }) => [styles.avatar, { backgroundColor: pressed ? t.accentPressed : t.accent }]}
           accessibilityLabel="Yeni sohbet"
         >
-          <Ionicons name="create-outline" size={20} color={t.accentText} />
+          <Feather name="edit" size={18} color={t.accentText} />
         </Pressable>
       </View>
     </View>

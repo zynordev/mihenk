@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { BackHandler, Keyboard, Modal, Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { scheduleOnRN } from 'react-native-worklets';
 import Animated, { useAnimatedStyle, useSharedValue, withSpring, withTiming } from 'react-native-reanimated';
@@ -6,6 +6,7 @@ import { Gesture, GestureDetector, GestureHandlerRootView } from 'react-native-g
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { ease, fonts, spring, useTheme } from '../theme';
+import { useSystemReducedMotion } from './Motion';
 
 type Props = {
   visible: boolean;
@@ -21,24 +22,62 @@ export function Sheet({ visible, title, onClose, children, inline }: Props) {
   const t = useTheme();
   const insets = useSafeAreaInsets();
   const { height } = useWindowDimensions();
+  const reduced = useSystemReducedMotion();
   const [mounted, setMounted] = useState(visible);
-  const y = useSharedValue(height);
-  const fade = useSharedValue(0);
+  const y = useSharedValue(visible ? 0 : height);
+  const fade = useSharedValue(visible ? 1 : 0);
+  const visibleRef = useRef(visible);
+  visibleRef.current = visible;
+  const mountedRef = useRef(mounted);
+  mountedRef.current = mounted;
+  const closeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const clearCloseTimer = () => {
+    if (closeTimerRef.current) {
+      clearTimeout(closeTimerRef.current);
+      closeTimerRef.current = null;
+    }
+  };
 
   useEffect(() => {
+    clearCloseTimer();
+    const finishClose = () => {
+      clearCloseTimer();
+      if (visibleRef.current || !mountedRef.current) return;
+      mountedRef.current = false;
+      setMounted(false);
+    };
+
     if (visible) {
-      setMounted(true);
-      y.value = height;
-      y.value = withSpring(0, spring);
-      fade.value = withTiming(1, { duration: 200, easing: ease });
-    } else if (mounted) {
-      fade.value = withTiming(0, { duration: 180, easing: ease });
-      y.value = withTiming(height * 0.6, { duration: 200, easing: ease }, (done) => {
-        if (done) scheduleOnRN(setMounted, false);
-      });
+      if (!mountedRef.current) {
+        mountedRef.current = true;
+        setMounted(true);
+      }
+      if (reduced) {
+        y.value = 0;
+        fade.value = 1;
+      } else {
+        y.value = height;
+        y.value = withSpring(0, spring);
+        fade.value = withTiming(1, { duration: 210, easing: ease });
+      }
+    } else if (mountedRef.current) {
+      if (reduced) {
+        fade.value = 0;
+        y.value = height;
+        finishClose();
+      } else {
+        fade.value = withTiming(0, { duration: 190, easing: ease });
+        y.value = withTiming(Math.max(height * 0.72, 420), { duration: 210, easing: ease }, (done) => {
+          if (done) scheduleOnRN(finishClose);
+        });
+        // Android'de animasyon kapaliysa veya callback atlanirsa sheet ekranda kilitli kalmasin
+        closeTimerRef.current = setTimeout(finishClose, 280);
+      }
     }
+    return clearCloseTimer;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [visible]);
+  }, [visible, reduced]);
 
   const [kb, setKb] = useState(Keyboard.isVisible());
   useEffect(() => {
@@ -136,6 +175,6 @@ const styles = StyleSheet.create({
   },
   grabber: { alignSelf: 'center', width: 36, height: 4, borderRadius: 2, marginTop: 8 },
   header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingVertical: 12 },
-  close: { width: 32 },
+  close: { width: 32, height: 32, alignItems: 'center', justifyContent: 'center' },
   title: { fontSize: 17, fontFamily: fonts.sansSemi },
 });

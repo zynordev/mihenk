@@ -1,15 +1,11 @@
-import { forwardRef, useEffect, useImperativeHandle, useRef, useState, type ComponentRef } from 'react';
-import { Image, Keyboard, Pressable, StyleSheet, Text, TextInput, useWindowDimensions, View } from 'react-native';
+import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState, type ComponentRef } from 'react';
+import { Image, Keyboard, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import Animated, {
-  FadeIn,
-  FadeOut,
   LinearTransition,
   useAnimatedStyle,
   useSharedValue,
   withRepeat,
   withTiming,
-  ZoomIn,
-  ZoomOut,
 } from 'react-native-reanimated';
 import { Ionicons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
@@ -19,6 +15,7 @@ import { MODELS, type ModelId, type ModelInfo } from '../models';
 import { ease, fonts, useTheme } from '../theme';
 import { PlusMenu, type PlusItem } from './PlusMenu';
 import { useOverlay } from './Overlay';
+import { usePresence } from './Motion';
 import { useDictation } from '../useDictation';
 import type { DocRef } from '../api';
 
@@ -62,14 +59,21 @@ const layout = LinearTransition.duration(220).easing(ease);
 
 export const Composer = forwardRef<ComposerHandle, Props>(function Composer(p, ref) {
   const t = useTheme();
-  const { height: winH } = useWindowDimensions();
   const inputRef = useRef<ComponentRef<typeof TextInput>>(null);
   const plusRef = useRef<ComponentRef<typeof View>>(null);
   const [text, setText] = useState('');
   const [focused, setFocused] = useState(false);
   const [image, setImage] = useState<Attachment | null>(null);
+  const { show: showOverlay, hostRef } = useOverlay();
   const [menu, setMenu] = useState<{ x: number; y: number; maxH: number; kind: 'plus' | 'model' } | null>(null);
+  const overlayActiveRef = useRef(false);
+  const lastMenuKindRef = useRef<'plus' | 'model'>('plus');
+  if (menu) lastMenuKindRef.current = menu.kind;
   const modelRef = useRef<ComponentRef<typeof View>>(null);
+  const clearOverlay = useCallback(() => {
+    overlayActiveRef.current = false;
+    showOverlay(null);
+  }, [showOverlay]);
 
   useImperativeHandle(ref, () => ({
     focus: () => inputRef.current?.focus(),
@@ -96,6 +100,23 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(p, r
 
   const uploading = p.docProgress != null;
   const doc = p.model.supportsImage ? p.doc : null;
+  const lastDocRef = useRef<DocRef | null>(doc);
+  if (doc) lastDocRef.current = doc;
+  const lastImageRef = useRef<Attachment | null>(image);
+  if (image) lastImageRef.current = image;
+  const docVisible = !!doc || uploading;
+  const { mounted: docMounted, progress: docPresence } = usePresence(docVisible, { enterDuration: 180, exitDuration: 160 });
+  const docStyle = useAnimatedStyle(() => ({
+    opacity: docPresence.value,
+    transform: [{ scale: 0.96 + docPresence.value * 0.04 }],
+  }));
+  const { mounted: imgMounted, progress: imgPresence } = usePresence(!!image, { enterDuration: 180, exitDuration: 160 });
+  const imgStyle = useAnimatedStyle(() => ({
+    opacity: imgPresence.value,
+    transform: [{ scale: 0.94 + imgPresence.value * 0.06 }],
+  }));
+  const shownDoc = doc ?? lastDocRef.current;
+  const shownImage = image ?? lastImageRef.current;
   const expanded = focused || text.length > 0 || !!image || dictating || !!doc || uploading;
   const canSend = !p.busy && !uploading && (text.trim().length > 0 || !!doc) && p.model.available;
   const tap = () => Haptics.selectionAsync().catch(() => {});
@@ -109,12 +130,10 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(p, r
     setImage(null);
   };
 
-  const overlay = useOverlay();
-
   const openMenu = (kind: 'plus' | 'model') => {
     tap();
     // Klavyeyi kapatmadan, katmana göre konumlarız: menü düğmenin hemen üstünde açılır.
-    const host = overlay.hostRef.current;
+    const host = hostRef.current;
     const btn = kind === 'plus' ? plusRef.current : modelRef.current;
     if (!host || !btn) return;
     host.measureInWindow((_hx: number, hy: number, _hw: number, hh: number) => {
@@ -209,16 +228,35 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(p, r
   }
   modelItems.push(...toggles);
 
-  // Menü, ekran içi katmanda gösterilir (Modal klavyeyi kapatırdı)
+  // Menü, ekran içi katmanda gösterilir (Modal klavyeyi kapatırdı); kapanış bitince overlay temizlenir
   useEffect(() => {
-    overlay.show(
-      menu ? (
-        <PlusMenu visible anchor={menu} items={menu.kind === 'plus' ? items : modelItems} onPick={pick} onClose={() => setMenu(null)} />
-      ) : null,
-    );
+    if (menu) {
+      overlayActiveRef.current = true;
+      showOverlay(
+        <PlusMenu
+          visible
+          anchor={menu}
+          items={menu.kind === 'plus' ? items : modelItems}
+          onPick={pick}
+          onClose={() => setMenu(null)}
+          onExited={clearOverlay}
+        />,
+      );
+    } else if (overlayActiveRef.current) {
+      showOverlay(
+        <PlusMenu
+          visible={false}
+          anchor={null}
+          items={lastMenuKindRef.current === 'plus' ? items : modelItems}
+          onPick={pick}
+          onClose={() => setMenu(null)}
+          onExited={clearOverlay}
+        />,
+      );
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [menu, p.webSearch, p.thinking, p.model.id]);
-  useEffect(() => () => overlay.show(null), [overlay]);
+  useEffect(() => () => showOverlay(null), [showOverlay]);
 
   const PlusBtn = (
     <Pressable
@@ -233,13 +271,13 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(p, r
   );
 
   const SendBtn = p.busy ? (
-    <Animated.View entering={ZoomIn.duration(160)} exiting={ZoomOut.duration(120)} key="stop">
+    <View key="stop">
       <Pressable onPress={p.onStop} style={[styles.send, { backgroundColor: t.text }]} accessibilityLabel="Durdur">
         <Ionicons name="stop" size={16} color={t.bg} />
       </Pressable>
-    </Animated.View>
+    </View>
   ) : !text.trim() && !image && !doc && !uploading && p.model.available && !dictating ? (
-    <Animated.View entering={ZoomIn.duration(160)} key="voice">
+    <View key="voice">
       <Pressable
         onPress={() => {
           tap();
@@ -250,9 +288,9 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(p, r
       >
         <Waveform color={t.accentText} />
       </Pressable>
-    </Animated.View>
+    </View>
   ) : (
-    <Animated.View entering={ZoomIn.duration(160)} key="send">
+    <View key="send">
       <Pressable
         onPress={send}
         disabled={!canSend}
@@ -261,7 +299,7 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(p, r
       >
         <Ionicons name="arrow-up" size={20} color={canSend ? t.accentText : t.faint} />
       </Pressable>
-    </Animated.View>
+    </View>
   );
 
   const MicBtn =
@@ -307,7 +345,7 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(p, r
       maxLength={p.maxChars}
       editable={p.model.available}
       cursorColor={t.accent}
-      selectionColor={t.accentSoft}
+      selectionColor={t.selection}
       style={[styles.input, { color: t.text }, expanded ? styles.inputExpanded : styles.inputCollapsed]}
     />
   );
@@ -326,15 +364,15 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(p, r
           expanded ? styles.wrapExpanded : styles.wrapCollapsed,
         ]}
       >
-        {doc || uploading ? (
-          <Animated.View entering={FadeIn.duration(180)} exiting={FadeOut.duration(120)} style={[styles.docChip, { borderColor: t.border }]}>
+        {docMounted && (shownDoc || uploading) ? (
+          <Animated.View pointerEvents={docVisible ? 'auto' : 'none'} style={[styles.docChip, { borderColor: t.border }, docStyle]}>
             <Ionicons name="document-text-outline" size={18} color={t.muted} />
             <Text numberOfLines={1} style={[styles.docText, { color: uploading ? t.muted : t.text }]}>
               {uploading
                 ? (p.docProgress ?? 0) < 0.99
                   ? `PDF yükleniyor %${Math.round((p.docProgress ?? 0) * 100)}`
                   : 'PDF okunuyor…'
-                : `${doc!.name} · ${doc!.pages} sayfa`}
+                : `${shownDoc!.name} · ${shownDoc!.pages} sayfa`}
             </Text>
             {!uploading ? (
               <Pressable onPress={p.onClearDoc} hitSlop={10} style={[styles.docRemove, { backgroundColor: t.surface2 }]} accessibilityLabel="PDF'i kaldır">
@@ -343,9 +381,9 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(p, r
             ) : null}
           </Animated.View>
         ) : null}
-        {image ? (
-          <Animated.View entering={FadeIn.duration(180)} exiting={FadeOut.duration(120)} style={styles.preview}>
-            <Image source={{ uri: image.uri }} style={styles.previewImg} />
+        {imgMounted && shownImage ? (
+          <Animated.View pointerEvents={image ? 'auto' : 'none'} style={[styles.preview, imgStyle]}>
+            <Image source={{ uri: shownImage.uri }} style={styles.previewImg} />
             <Pressable
               onPress={() => setImage(null)}
               style={[styles.removeImg, { backgroundColor: t.text }]}
@@ -357,11 +395,7 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(p, r
         ) : null}
 
         <View style={styles.collapsedRow}>
-          {!expanded ? (
-            <Animated.View key="plus" entering={FadeIn.duration(160)}>
-              {PlusBtn}
-            </Animated.View>
-          ) : null}
+          {!expanded ? <View key="plus">{PlusBtn}</View> : null}
           <Pressable key="input" style={{ flex: 1 }} onPress={() => inputRef.current?.focus()}>
             {Input}
           </Pressable>
@@ -373,7 +407,7 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(p, r
           ) : null}
         </View>
         {expanded ? (
-          <Animated.View key="tools" entering={FadeIn.duration(200).delay(40)} style={styles.toolRow}>
+          <View key="tools" style={styles.toolRow}>
             {PlusBtn}
             <Pressable
               ref={modelRef}
@@ -395,7 +429,7 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(p, r
             ) : null}
             {MicBtn}
             {SendBtn}
-          </Animated.View>
+          </View>
         ) : null}
       </Animated.View>
     </>
@@ -437,11 +471,11 @@ const styles = StyleSheet.create({
     shadowOffset: { width: 0, height: 2 },
     elevation: 2,
   },
-  wrapCollapsed: { borderRadius: 30, paddingHorizontal: 8, paddingVertical: 8 },
-  wrapExpanded: { borderRadius: 26, paddingHorizontal: 12, paddingTop: 10, paddingBottom: 10 },
+  wrapCollapsed: { borderRadius: 30, paddingHorizontal: 9, paddingVertical: 8 },
+  wrapExpanded: { borderRadius: 26, paddingHorizontal: 13, paddingTop: 11, paddingBottom: 10 },
   collapsedRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  toolRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 6 },
-  input: { fontSize: 17, fontFamily: fonts.sans, textAlignVertical: 'top', paddingHorizontal: 4 },
+  toolRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 8 },
+  input: { fontSize: 16.5, lineHeight: 23, fontFamily: fonts.sans, textAlignVertical: 'top', paddingHorizontal: 4 },
   inputCollapsed: { maxHeight: 44, paddingVertical: 8 },
   inputExpanded: { minHeight: 44, maxHeight: 170, paddingVertical: 6 },
   round: { width: 38, height: 38, borderRadius: 19, alignItems: 'center', justifyContent: 'center', borderWidth: StyleSheet.hairlineWidth },

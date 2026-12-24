@@ -1,7 +1,7 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import Markdown from 'react-native-markdown-display';
-import Animated, { FadeIn, FadeInDown, FadeOut, LinearTransition } from 'react-native-reanimated';
+import Animated, { LinearTransition, useAnimatedStyle } from 'react-native-reanimated';
 import * as Clipboard from 'expo-clipboard';
 import * as Haptics from 'expo-haptics';
 import * as WebBrowser from 'expo-web-browser';
@@ -11,7 +11,8 @@ import { getModel, MODELS, type ModelId } from '../models';
 import { ease, fonts, useTheme } from '../theme';
 import { BrandMark } from './BrandMark';
 import { Feedback } from './Feedback';
-import { mdStyles } from './mdStyles';
+import { mdRules, mdStyles } from './mdStyles';
+import { usePresence } from './Motion';
 
 /** Bu cevapla henüz karşılaştırılmamış modeller (hata verenler yeniden denenebilir). */
 export function compareTargets(ownModel: string, done: Comparison[]) {
@@ -33,6 +34,14 @@ export function CompareButton({
   const t = useTheme();
   const [open, setOpen] = useState(false);
   const targets = compareTargets(ownModel, done);
+  const { mounted: chipsMounted, progress: chipsProgress } = usePresence(open && !disabled && targets.length > 1, {
+    enterDuration: 180,
+    exitDuration: 160,
+  });
+  const chipsStyle = useAnimatedStyle(() => ({
+    opacity: chipsProgress.value,
+    transform: [{ translateY: (1 - chipsProgress.value) * -6 }],
+  }));
   if (!targets.length) return null;
 
   const pick = (id: ModelId) => {
@@ -67,8 +76,8 @@ export function CompareButton({
           </Pressable>
         ) : null}
       </View>
-      {open && !disabled ? (
-        <Animated.View entering={FadeIn.duration(180)} exiting={FadeOut.duration(120)} style={styles.chips}>
+      {chipsMounted ? (
+        <Animated.View pointerEvents={open && !disabled ? 'auto' : 'none'} style={[styles.chips, chipsStyle]}>
           {targets.slice(1).map((m) => (
             <Pressable
               key={m.id}
@@ -85,20 +94,34 @@ export function CompareButton({
 }
 
 /** Aynı soruya başka bir modelin verdiği cevap. */
-export function ComparisonCard({ item, streaming, status, prompt }: { item: Comparison; streaming: boolean; status: string | null; prompt: string }) {
+export function ComparisonCard({
+  item,
+  streaming,
+  status,
+  prompt,
+  onInteracted,
+}: {
+  item: Comparison;
+  streaming: boolean;
+  status: string | null;
+  prompt: string;
+  onInteracted?: () => void;
+}) {
   const t = useTheme();
   const [copied, setCopied] = useState(false);
   const m = getModel(item.model);
+  const markdownStyles = useMemo(() => mdStyles(t), [t]);
+  const markdownRules = useMemo(() => mdRules(t), [t]);
 
   const copy = async () => {
     await Clipboard.setStringAsync(item.content);
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
     setCopied(true);
     setTimeout(() => setCopied(false), 1500);
   };
 
   return (
     <Animated.View
-      entering={FadeInDown.duration(240).easing(ease)}
       layout={LinearTransition.duration(180).easing(ease)}
       style={[styles.card, { borderColor: t.border, backgroundColor: t.surface }]}
     >
@@ -111,7 +134,8 @@ export function ComparisonCard({ item, streaming, status, prompt }: { item: Comp
       ) : null}
       {item.content ? (
         <Markdown
-          style={mdStyles(t)}
+          style={markdownStyles}
+          rules={markdownRules}
           onLinkPress={(url) => {
             WebBrowser.openBrowserAsync(url).catch(() => {});
             return false;
@@ -126,10 +150,17 @@ export function ComparisonCard({ item, streaming, status, prompt }: { item: Comp
           messageId={item.id}
           response={item.content}
           info={{ ask: false, model: m.id, prompt }}
+          onInteracted={onInteracted}
           left={
-            <Pressable onPress={copy} hitSlop={8} style={styles.copy} accessibilityLabel="Kopyala">
-              <Ionicons name={copied ? 'checkmark' : 'copy-outline'} size={16} color={t.muted} />
-              <Text style={[styles.label, { color: t.muted }]}>{copied ? 'Kopyalandı' : 'Kopyala'}</Text>
+            <Pressable
+              onPress={copy}
+              hitSlop={6}
+              style={({ pressed }) => [styles.iconBtn, pressed && { backgroundColor: t.hover }]}
+              accessibilityRole="button"
+              accessibilityLabel={copied ? 'Kopyalandı' : 'Kopyala'}
+              accessibilityState={{ selected: copied }}
+            >
+              <Ionicons name={copied ? 'checkmark' : 'copy-outline'} size={18} color={copied ? t.ok : t.muted} />
             </Pressable>
           }
         />
@@ -157,8 +188,8 @@ const styles = StyleSheet.create({
   label: { fontSize: 13.5, fontFamily: fonts.sans, flexShrink: 1 },
   chips: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   chip: { borderWidth: StyleSheet.hairlineWidth, borderRadius: 999, paddingHorizontal: 12, paddingVertical: 7 },
-  card: { borderWidth: StyleSheet.hairlineWidth, borderRadius: 18, padding: 14, marginTop: 12 },
-  name: { fontSize: 13.5, fontFamily: fonts.sansSemi, marginBottom: 6 },
+  card: { borderWidth: StyleSheet.hairlineWidth, borderRadius: 18, padding: 15, marginTop: 14 },
+  name: { fontSize: 13.5, lineHeight: 18, fontFamily: fonts.sansSemi, letterSpacing: 0.1, marginBottom: 8 },
   wait: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingVertical: 4 },
-  copy: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  iconBtn: { width: 32, height: 32, borderRadius: 16, alignItems: 'center', justifyContent: 'center' },
 });
