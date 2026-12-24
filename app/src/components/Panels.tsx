@@ -32,6 +32,7 @@ export function ModelSheet(props: {
   const model = MODELS.find((m) => m.id === props.current) as ModelInfo;
   return (
     <Sheet visible={props.visible} title="Model" onClose={props.onClose} inline={props.inline}>
+      <View style={{ paddingHorizontal: 14 }}>
       <View style={[styles.group, { backgroundColor: t.surface, borderColor: t.border }]}>
         {MODELS.map((m, i) => {
           const active = m.id === props.current;
@@ -93,6 +94,7 @@ export function ModelSheet(props: {
           ) : null}
         </View>
       ) : null}
+      </View>
     </Sheet>
   );
 }
@@ -290,7 +292,7 @@ export function SettingsSheet(props: {
   );
   return (
     <Sheet visible={props.visible} title="Ayarlar" onClose={props.onClose}>
-      <ScrollView>
+      <ScrollView contentContainerStyle={{ paddingHorizontal: 14, paddingBottom: 8 }}>
         <Text style={[styles.section, { color: t.faint }]}>Görünüm</Text>
         <View style={[styles.segment, { backgroundColor: t.surface2 }]}>
           {(['system', 'light', 'dark'] as ThemePref[]).map((p) => {

@@ -87,8 +87,21 @@ export function mdRules(t: Theme): RenderRules {
   };
 
   return {
-    textgroup: (node, children, _parent, styles) =>
-      createElement(Text, { key: node.key, selectable: true, selectionColor: t.selection, style: styles.textgroup }, children),
+    textgroup: (node, children, parent, styles) => {
+      const inHeading = parent?.some((p) => p.type.startsWith('heading'));
+      return createElement(
+        Text,
+        {
+          key: node.key,
+          selectable: true,
+          selectionColor: t.selection,
+          style: inHeading
+            ? styles.textgroup
+            : [styles.textgroup, { fontSize: 17, lineHeight: 27, fontFamily: fonts.sans, color: t.body }],
+        },
+        children,
+      );
+    },
     code_block: renderCode,
     fence: renderCode,
   };

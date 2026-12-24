@@ -61,7 +61,8 @@
         }
       ],
       "expo-speech-recognition",
-      "./plugins/withReleaseSigning"
+      "./plugins/withReleaseSigning",
+      "./plugins/withSelectionAccent"
     ]
   }
 }

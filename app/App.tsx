@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ComponentRef, type ReactNode } from 'react';
-import { FlatList, Keyboard, KeyboardAvoidingView, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { AccessibilityInfo, FlatList, Keyboard, KeyboardAvoidingView, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import Animated, { useAnimatedStyle } from 'react-native-reanimated';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -260,16 +260,72 @@ function ChatScreen({ themePref, onTheme }: { themePref: ThemePref; onTheme: (p:
     const ac = new AbortController();
     abortRef.current = ac;
     let content = '';
+    let shown = '';
     let thought = '';
     let sources: Message['sources'] = null;
     let flushTimer: ReturnType<typeof setTimeout> | null = null;
+    let paceTimer: ReturnType<typeof setInterval> | null = null;
+    let reduceMotion = false;
+    AccessibilityInfo.isReduceMotionEnabled()
+      .then((v) => {
+        reduceMotion = v;
+      })
+      .catch(() => {});
 
-    const flush = () => {
-      flushTimer = null;
-      setMessages((ms) => ms.map((m) => (m.id === assistant.id ? { ...m, content, thinking: thought || null, sources } : m)));
+    const render = (text: string) => {
+      setMessages((ms) => ms.map((m) => (m.id === assistant.id ? { ...m, content: text, thinking: thought || null, sources } : m)));
     };
-    const scheduleFlush = () => {
-      if (!flushTimer) flushTimer = setTimeout(flush, 50);
+    const safeSlice = (src: string, len: number) => {
+      if (len >= src.length) return src;
+      const code = src.charCodeAt(len - 1);
+      // Emoji / surrogate ciftini ortadan bolme
+      if (code >= 0xd800 && code <= 0xdbff) return src.slice(0, len + 1);
+      return src.slice(0, len);
+    };
+    const stopPace = () => {
+      if (paceTimer) {
+        clearInterval(paceTimer);
+        paceTimer = null;
+      }
+    };
+    const flushMeta = () => {
+      flushTimer = null;
+      render(shown);
+    };
+    const scheduleMeta = () => {
+      if (!flushTimer) flushTimer = setTimeout(flushMeta, 50);
+    };
+    const tickPace = () => {
+      if (ac.signal.aborted) {
+        stopPace();
+        return;
+      }
+      if (reduceMotion) {
+        shown = content;
+        render(shown);
+        stopPace();
+        return;
+      }
+      const rem = content.length - shown.length;
+      if (rem <= 0) {
+        stopPace();
+        return;
+      }
+      // Kucuk farklarda yumusak akis, buyuk patlamalarda gecikme birikmesin diye uyarlanir hiz
+      const step = rem <= 8 ? 2 : rem <= 24 ? 3 : rem <= 80 ? Math.ceil(rem / 10) : Math.ceil(rem / 6);
+      shown = safeSlice(content, shown.length + step);
+      render(shown);
+    };
+    const scheduleText = () => {
+      if (reduceMotion) {
+        shown = content;
+        scheduleMeta();
+        return;
+      }
+      if (!paceTimer) {
+        tickPace();
+        if (shown.length < content.length) paceTimer = setInterval(tickPace, 24);
+      }
     };
 
     let error: string | null = null;
@@ -285,17 +341,17 @@ function ChatScreen({ themePref, onTheme }: { themePref: ThemePref; onTheme: (p:
           onSources: (s) => {
             if (s.length) sources = s;
             setStatus('Yanıt yazılıyor');
-            scheduleFlush();
+            scheduleMeta();
           },
           onThinking: (x) => {
             thought += x;
             setStatus('Düşünüyor');
-            scheduleFlush();
+            scheduleMeta();
           },
           onToken: (x) => {
             content += x;
             hooks?.onToken(x);
-            scheduleFlush();
+            scheduleText();
           },
           // Sayaç Magibu içindir; işlemci modellerinin ayrı sınırı var
           onDone: (d) => d.remaining != null && getModel(conv.model).backend === 'magibu' && setUsage({ remaining: d.remaining, dailyLimit: d.dailyLimit ?? null }),
@@ -312,6 +368,18 @@ function ChatScreen({ themePref, onTheme }: { themePref: ThemePref; onTheme: (p:
       }
     }
     if (flushTimer) clearTimeout(flushTimer);
+    stopPace();
+    // Normal bitiste son kalan birkaç karakteri hizlica akit (en fazla ~180ms)
+    if (!ac.signal.aborted && !error && !reduceMotion && shown.length < content.length) {
+      for (let i = 0; i < 8 && shown.length < content.length && !ac.signal.aborted; i++) {
+        await new Promise((r) => setTimeout(r, 22));
+        if (ac.signal.aborted) break;
+        const rem = content.length - shown.length;
+        const step = Math.max(4, Math.ceil(rem / (8 - i)));
+        shown = safeSlice(content, shown.length + step);
+        render(shown);
+      }
+    }
     if (ac.signal.aborted && !content) error = error ?? 'Yanıt durduruldu.';
     hooks?.onEnd(error && !(ac.signal.aborted && hooks) ? error : null);
     if (!error) Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
@@ -559,7 +627,7 @@ function ChatScreen({ themePref, onTheme }: { themePref: ThemePref; onTheme: (p:
                         ]}
                       >
                         <Ionicons name={s.icon} size={18} color={t.accent} />
-                        <Text style={[styles.suggestionText, { color: t.text }]} numberOfLines={1}>
+                        <Text style={[styles.suggestionText, { color: t.text }]} numberOfLines={2}>
                           {s.text}
                         </Text>
                       </Pressable>

@@ -1,6 +1,7 @@
-import { memo, useMemo, useState } from 'react';
+import { useEffect, memo, useMemo, useState } from 'react';
 import { Image, Pressable, StyleSheet, Text, View } from 'react-native';
 import Markdown from 'react-native-markdown-display';
+import Animated, { cancelAnimation, useAnimatedStyle, useSharedValue, withRepeat, withSequence, withTiming } from 'react-native-reanimated';
 import * as Clipboard from 'expo-clipboard';
 import * as Haptics from 'expo-haptics';
 import * as WebBrowser from 'expo-web-browser';
@@ -10,9 +11,9 @@ import { BrandMark } from './BrandMark';
 import { Feedback, type FeedbackInfo } from './Feedback';
 import { mdRules, mdStyles } from './mdStyles';
 import { CompareButton, ComparisonCard, ModelLabel } from './Compare';
-import { PressableScale } from './Motion';
+import { PressableScale, useSystemReducedMotion } from './Motion';
 import type { ModelId } from '../models';
-import { fonts, useTheme } from '../theme';
+import { easeInOut, fonts, useTheme } from '../theme';
 
 type Props = {
   message: Message;
@@ -123,6 +124,7 @@ function MessageBubbleImpl({ message, streaming, status, onRetry, feedback, onFe
           {message.content}
         </Markdown>
       ) : null}
+      {streaming && message.content ? <StreamingDot color={t.accent} /> : null}
 
       {message.sources && message.sources.length > 0 ? (
         <View style={styles.sources}>
@@ -184,6 +186,34 @@ function MessageBubbleImpl({ message, streaming, status, onRetry, feedback, onFe
 
 export const MessageBubble = memo(MessageBubbleImpl);
 
+/** Akis sirasinda metnin altinda yumusak sekilde nefes alan kirmizi nokta. */
+function StreamingDot({ color }: { color: string }) {
+  const reduced = useSystemReducedMotion();
+  const v = useSharedValue(1);
+
+  useEffect(() => {
+    cancelAnimation(v);
+    if (reduced) v.set(0.85);
+    else {
+      v.set(
+        withRepeat(
+          withSequence(withTiming(0.28, { duration: 480, easing: easeInOut }), withTiming(1, { duration: 480, easing: easeInOut })),
+          -1,
+        ),
+      );
+    }
+    return () => cancelAnimation(v);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [reduced]);
+
+  const st = useAnimatedStyle(() => ({
+    opacity: v.get(),
+    transform: [{ scale: 0.85 + v.get() * 0.15 }],
+  }));
+
+  return <Animated.View style={[styles.streamDot, { backgroundColor: color }, st]} accessibilityLabel="Yazıyor" />;
+}
+
 const styles = StyleSheet.create({
   userRow: { alignItems: 'flex-end', marginVertical: 8, gap: 6 },
   userBubble: { maxWidth: '84%', borderRadius: 22, borderBottomRightRadius: 8, paddingHorizontal: 17, paddingVertical: 12 },
@@ -199,4 +229,5 @@ const styles = StyleSheet.create({
   errorBox: { flexDirection: 'row', alignItems: 'center', gap: 10, borderWidth: 1, borderRadius: 12, padding: 12, marginTop: 6 },
   actions: { flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 6, marginLeft: -7 },
   iconBtn: { width: 32, height: 32, borderRadius: 16, alignItems: 'center', justifyContent: 'center' },
+  streamDot: { width: 9, height: 9, borderRadius: 4.5, marginTop: -2, marginBottom: 4 },
 });

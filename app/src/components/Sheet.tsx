@@ -236,12 +236,11 @@ const styles = StyleSheet.create({
   sheet: {
     borderTopLeftRadius: 26,
     borderTopRightRadius: 26,
-    paddingHorizontal: 14,
     borderWidth: StyleSheet.hairlineWidth,
     borderBottomWidth: 0,
   },
   grabber: { alignSelf: 'center', width: 36, height: 4, borderRadius: 2, marginTop: 8 },
-  header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingVertical: 12 },
+  header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 14, paddingVertical: 12 },
   close: { width: 36, height: 36, borderRadius: 18, alignItems: 'center', justifyContent: 'center' },
   title: { fontSize: 17, fontFamily: fonts.sansSemi },
 });
