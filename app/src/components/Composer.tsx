@@ -1,24 +1,22 @@
-import { forwardRef, useEffect, useImperativeHandle, useRef, useState, type ComponentRef } from 'react';
+import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState, type ComponentRef } from 'react';
 import { Image, Keyboard, Platform, Pressable, StyleSheet, Text, TextInput, useWindowDimensions, View } from 'react-native';
 import Animated, {
-  FadeIn,
-  FadeOut,
+  cancelAnimation,
   LinearTransition,
   useAnimatedStyle,
   useSharedValue,
   withRepeat,
   withTiming,
-  ZoomIn,
-  ZoomOut,
 } from 'react-native-reanimated';
 import { Ionicons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
 import * as ImagePicker from 'expo-image-picker';
 import { ImageManipulator, SaveFormat } from 'expo-image-manipulator';
 import { MODELS, type ModelId, type ModelInfo } from '../models';
-import { ease, fonts, useTheme } from '../theme';
+import { easeInOut, easeOut, fonts, useTheme } from '../theme';
 import { PlusMenu, type PlusItem } from './PlusMenu';
 import { useOverlay } from './Overlay';
+import { PressableScale, usePresence, useSystemReducedMotion } from './Motion';
 import { useDictation } from '../useDictation';
 import { useYapistir } from '../yapistir';
 import type { DocRef } from '../api';
@@ -62,7 +60,7 @@ async function toAttachment(res: ImagePicker.ImagePickerResult): Promise<Attachm
 }
 
 const WEB = Platform.OS === 'web';
-const layout = WEB ? undefined : LinearTransition.duration(220).easing(ease);
+const layout = WEB ? undefined : LinearTransition.duration(200).easing(easeOut);
 
 export const Composer = forwardRef<ComposerHandle, Props>(function Composer(p, ref) {
   const t = useTheme();
@@ -72,8 +70,16 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(p, r
   const [text, setText] = useState('');
   const [focused, setFocused] = useState(false);
   const [image, setImage] = useState<Attachment | null>(null);
+  const { show: showOverlay, hostRef } = useOverlay();
   const [menu, setMenu] = useState<{ x: number; y: number; maxH: number; kind: 'plus' | 'model' } | null>(null);
+  const overlayActiveRef = useRef(false);
+  const lastMenuKindRef = useRef<'plus' | 'model'>('plus');
+  if (menu) lastMenuKindRef.current = menu.kind;
   const modelRef = useRef<ComponentRef<typeof View>>(null);
+  const clearOverlay = useCallback(() => {
+    overlayActiveRef.current = false;
+    showOverlay(null);
+  }, [showOverlay]);
 
   useImperativeHandle(ref, () => ({
     focus: () => inputRef.current?.focus(),
@@ -122,6 +128,23 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(p, r
 
   const uploading = p.docProgress != null;
   const doc = p.model.supportsImage ? p.doc : null;
+  const lastDocRef = useRef<DocRef | null>(doc);
+  if (doc) lastDocRef.current = doc;
+  const lastImageRef = useRef<Attachment | null>(image);
+  if (image) lastImageRef.current = image;
+  const docVisible = !!doc || uploading;
+  const { mounted: docMounted, progress: docPresence } = usePresence(docVisible, { enterDuration: 180, exitDuration: 140 });
+  const docStyle = useAnimatedStyle(() => ({
+    opacity: docPresence.get(),
+    transform: [{ scale: 0.96 + docPresence.get() * 0.04 }],
+  }));
+  const { mounted: imgMounted, progress: imgPresence } = usePresence(!!image, { enterDuration: 180, exitDuration: 140 });
+  const imgStyle = useAnimatedStyle(() => ({
+    opacity: imgPresence.get(),
+    transform: [{ scale: 0.95 + imgPresence.get() * 0.05 }],
+  }));
+  const shownDoc = doc ?? lastDocRef.current;
+  const shownImage = image ?? lastImageRef.current;
   const expanded = Platform.OS === 'web' || (focused || text.length > 0 || !!image || dictating || !!doc || uploading); // web: kutu küçülüp büyürse liste kayar, ilk tıklama boşa gider
   const canSend = !p.busy && !uploading && (text.trim().length > 0 || !!doc || !!image) && p.model.available;
   const tap = () => Haptics.selectionAsync().catch(() => {});
@@ -145,12 +168,10 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(p, r
     hata: p.onError,
   });
 
-  const overlay = useOverlay();
-
   const openMenu = (kind: 'plus' | 'model') => {
     tap();
     // Klavyeyi kapatmadan, katmana göre konumlarız: menü düğmenin hemen üstünde açılır.
-    const host = overlay.hostRef.current;
+    const host = hostRef.current;
     const btn = kind === 'plus' ? plusRef.current : modelRef.current;
     if (!host || !btn) return;
     host.measureInWindow((hx: number, hy: number, _hw: number, hh: number) => {
@@ -245,59 +266,85 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(p, r
   }
   if (!WEB) modelItems.push(...toggles); // web'de + menüsünde ve kutunun üstünde
 
-  // Menü, ekran içi katmanda gösterilir (Modal klavyeyi kapatırdı)
+  const plusItems = WEB ? [...items, ...toggles] : items;
+
+  // Menü, ekran içi katmanda gösterilir (Modal klavyeyi kapatırdı); kapanış bitince overlay temizlenir
   useEffect(() => {
-    overlay.show(
-      menu ? (
-        <PlusMenu visible anchor={menu} items={menu.kind === 'plus' ? (WEB ? [...items, ...toggles] : items) : modelItems} onPick={pick} onClose={() => setMenu(null)} />
-      ) : null,
-    );
+    if (menu) {
+      overlayActiveRef.current = true;
+      showOverlay(
+        <PlusMenu
+          visible
+          anchor={menu}
+          items={menu.kind === 'plus' ? plusItems : modelItems}
+          onPick={pick}
+          onClose={() => setMenu(null)}
+          onExited={clearOverlay}
+        />,
+      );
+    } else if (overlayActiveRef.current) {
+      showOverlay(
+        <PlusMenu
+          visible={false}
+          anchor={null}
+          items={lastMenuKindRef.current === 'plus' ? plusItems : modelItems}
+          onPick={pick}
+          onClose={() => setMenu(null)}
+          onExited={clearOverlay}
+        />,
+      );
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [menu, p.webSearch, p.thinking, p.model.id]);
-  useEffect(() => () => overlay.show(null), [overlay]);
+  useEffect(() => () => showOverlay(null), [showOverlay]);
 
   const PlusBtn = (
-    <Pressable
+    <PressableScale
       ref={plusRef}
       onPress={() => openMenu('plus')}
       hitSlop={6}
+      activeScale={0.95}
       style={({ pressed }) => [styles.round, { borderColor: t.border, backgroundColor: pressed ? t.hover : 'transparent' }]}
       accessibilityLabel="Ekle"
     >
       <Ionicons name="add" size={22} color={t.text} />
-    </Pressable>
+    </PressableScale>
   );
 
   const SendBtn = p.busy ? (
-    <Animated.View entering={ZoomIn.duration(160)} exiting={ZoomOut.duration(120)} key="stop">
-      <Pressable onPress={p.onStop} style={[styles.send, { backgroundColor: t.text }]} accessibilityLabel="Durdur">
+    <View key="stop">
+      <PressableScale onPress={p.onStop} hitSlop={6} activeScale={0.94} style={[styles.send, { backgroundColor: t.text }]} accessibilityLabel="Durdur">
         <Ionicons name="stop" size={16} color={t.bg} />
-      </Pressable>
-    </Animated.View>
+      </PressableScale>
+    </View>
   ) : !text.trim() && !image && !doc && !uploading && p.model.available && !dictating ? (
-    <Animated.View entering={ZoomIn.duration(160)} key="voice">
-      <Pressable
+    <View key="voice">
+      <PressableScale
         onPress={() => {
           tap();
           p.onVoice();
         }}
+        hitSlop={6}
+        activeScale={0.94}
         style={({ pressed }) => [styles.send, { backgroundColor: pressed ? t.accentPressed : t.accent }]}
         accessibilityLabel="Sesli sohbet"
       >
         <Waveform color={t.accentText} />
-      </Pressable>
-    </Animated.View>
+      </PressableScale>
+    </View>
   ) : (
-    <Animated.View entering={ZoomIn.duration(160)} key="send">
-      <Pressable
+    <View key="send">
+      <PressableScale
         onPress={send}
         disabled={!canSend}
+        hitSlop={6}
+        activeScale={0.94}
         style={({ pressed }) => [styles.send, { backgroundColor: canSend ? (pressed ? t.accentPressed : t.accent) : t.surface2 }]}
         accessibilityLabel="Gönder"
       >
         <Ionicons name="arrow-up" size={20} color={canSend ? t.accentText : t.faint} />
-      </Pressable>
-    </Animated.View>
+      </PressableScale>
+    </View>
   );
 
   const MicBtn =
@@ -354,7 +401,7 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(p, r
       maxLength={p.maxChars}
       editable={p.model.available}
       cursorColor={t.accent}
-      selectionColor={t.accentSoft}
+      selectionColor={t.selection}
       style={[styles.input, { color: t.text }, expanded ? styles.inputExpanded : styles.inputCollapsed, WEB && styles.webGiris]}
     />
   );
@@ -374,15 +421,15 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(p, r
           WEB && styles.webKutu,
         ]}
       >
-        {doc || uploading ? (
-          <Animated.View entering={FadeIn.duration(180)} exiting={FadeOut.duration(120)} style={[styles.docChip, { borderColor: t.border }]}>
+        {docMounted && (shownDoc || uploading) ? (
+          <Animated.View pointerEvents={docVisible ? 'auto' : 'none'} style={[styles.docChip, { borderColor: t.border }, docStyle]}>
             <Ionicons name="document-text-outline" size={18} color={t.muted} />
             <Text numberOfLines={1} style={[styles.docText, { color: uploading ? t.muted : t.text }]}>
               {uploading
                 ? (p.docProgress ?? 0) < 0.99
                   ? `Dosya yükleniyor %${Math.round((p.docProgress ?? 0) * 100)}`
                   : 'Dosya okunuyor…'
-                : `${doc!.name} · ${doc!.label ?? `${doc!.pages} sayfa`}`}
+                : `${shownDoc!.name} · ${shownDoc!.label ?? `${shownDoc!.pages} sayfa`}`}
             </Text>
             {!uploading ? (
               <Pressable onPress={p.onClearDoc} hitSlop={10} style={[styles.docRemove, { backgroundColor: t.surface2 }]} accessibilityLabel="Dosyayı kaldır">
@@ -391,9 +438,9 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(p, r
             ) : null}
           </Animated.View>
         ) : null}
-        {image ? (
-          <Animated.View entering={FadeIn.duration(180)} exiting={FadeOut.duration(120)} style={styles.preview}>
-            <Image source={{ uri: image.uri }} style={styles.previewImg} />
+        {imgMounted && shownImage ? (
+          <Animated.View pointerEvents={image ? 'auto' : 'none'} style={[styles.preview, imgStyle]}>
+            <Image source={{ uri: shownImage.uri }} style={styles.previewImg} />
             <Pressable
               onPress={() => setImage(null)}
               style={[styles.removeImg, { backgroundColor: t.text }]}
@@ -405,11 +452,7 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(p, r
         ) : null}
 
         <View style={styles.collapsedRow}>
-          {!expanded ? (
-            <Animated.View key="plus" entering={FadeIn.duration(160)}>
-              {PlusBtn}
-            </Animated.View>
-          ) : null}
+          {!expanded ? <View key="plus">{PlusBtn}</View> : null}
           <Pressable key="input" style={{ flex: 1 }} onPress={() => inputRef.current?.focus()}>
             {Input}
           </Pressable>
@@ -421,7 +464,7 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(p, r
           ) : null}
         </View>
         {expanded ? (
-          <Animated.View key="tools" entering={FadeIn.duration(200).delay(40)} style={styles.toolRow}>
+          <View key="tools" style={styles.toolRow}>
             {PlusBtn}
             <Pressable
               ref={modelRef}
@@ -449,13 +492,13 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(p, r
             ) : null}
             <View style={{ flex: 1 }} />
             {text.length > p.maxChars * 0.8 ? (
-              <Text style={{ color: t.muted, fontSize: 12, fontFamily: fonts.mono }}>
+              <Text style={{ color: t.muted, fontSize: 12, fontFamily: fonts.mono, fontVariant: ['tabular-nums'] }}>
                 {text.length}/{p.maxChars}
               </Text>
             ) : null}
             {MicBtn}
             {SendBtn}
-          </Animated.View>
+          </View>
         ) : null}
       </Animated.View>
     </>
@@ -475,11 +518,16 @@ function Waveform({ color }: { color: string }) {
 
 /** Dinlerken mikrofonun arkasında nefes alan kırmızı daire */
 function ListeningDot({ color, busy }: { color: string; busy: boolean }) {
+  const reduced = useSystemReducedMotion();
   const s = useSharedValue(1);
   useEffect(() => {
-    s.value = withRepeat(withTiming(busy ? 0.9 : 1.12, { duration: busy ? 420 : 700, easing: ease }), -1, true);
-  }, [busy, s]);
-  const st = useAnimatedStyle(() => ({ transform: [{ scale: s.value }] }));
+    cancelAnimation(s);
+    if (reduced) s.set(1);
+    else s.set(withRepeat(withTiming(busy ? 0.92 : 1.12, { duration: busy ? 420 : 700, easing: easeInOut }), -1, true));
+    return () => cancelAnimation(s);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [busy, reduced]);
+  const st = useAnimatedStyle(() => ({ transform: [{ scale: s.get() }] }));
   return <Animated.View style={[StyleSheet.absoluteFill, styles.micDot, { backgroundColor: color, opacity: busy ? 0.6 : 1 }, st]} />;
 }
 
@@ -499,11 +547,11 @@ const styles = StyleSheet.create({
     shadowOffset: { width: 0, height: 2 },
     elevation: 2,
   },
-  wrapCollapsed: { borderRadius: 30, paddingHorizontal: 8, paddingVertical: 8 },
-  wrapExpanded: { borderRadius: 26, paddingHorizontal: 12, paddingTop: 10, paddingBottom: 10 },
+  wrapCollapsed: { borderRadius: 30, paddingHorizontal: 9, paddingVertical: 8 },
+  wrapExpanded: { borderRadius: 26, paddingHorizontal: 13, paddingTop: 11, paddingBottom: 10 },
   collapsedRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  toolRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 6 },
-  input: { ...(Platform.OS === 'web' ? ({ outlineStyle: 'none' } as object) : null), fontSize: 17, fontFamily: fonts.sans, textAlignVertical: 'top', paddingHorizontal: 4 },
+  toolRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 8 },
+  input: { ...(Platform.OS === 'web' ? ({ outlineStyle: 'none' } as object) : null), fontSize: 16.5, lineHeight: 23, fontFamily: fonts.sans, textAlignVertical: 'top', paddingHorizontal: 4 },
   inputCollapsed: { maxHeight: 44, paddingVertical: 8 },
   inputExpanded: { minHeight: 44, maxHeight: 170, paddingVertical: 6 },
   round: { width: 38, height: 38, borderRadius: 19, alignItems: 'center', justifyContent: 'center', borderWidth: StyleSheet.hairlineWidth },
@@ -532,7 +580,7 @@ const styles = StyleSheet.create({
     paddingVertical: 6,
     marginBottom: 8,
   },
-  docText: { fontSize: 14, fontFamily: fonts.sans, flexShrink: 1 },
+  docText: { fontSize: 14, fontFamily: fonts.sans, fontVariant: ['tabular-nums'], flexShrink: 1 },
   docRemove: { width: 24, height: 24, borderRadius: 12, alignItems: 'center', justifyContent: 'center' },
   previewImg: { width: 68, height: 68, borderRadius: 14 },
   removeImg: {

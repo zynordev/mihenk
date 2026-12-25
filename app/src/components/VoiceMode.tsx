@@ -2,8 +2,6 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Modal, Pressable, StyleSheet, Text, View } from 'react-native';
 import Animated, {
   cancelAnimation,
-  FadeIn,
-  FadeOut,
   interpolate,
   useAnimatedStyle,
   useSharedValue,
@@ -20,7 +18,8 @@ import * as Haptics from 'expo-haptics';
 import { AudioModule, RecordingPresets, setAudioModeAsync, useAudioPlayer, useAudioRecorder, useAudioRecorderState } from 'expo-audio';
 import { ExpoSpeechRecognitionModule, useSpeechRecognitionEvent } from 'expo-speech-recognition';
 import { SentenceSplitter, speakable, synthesize, transcribe, VoiceError } from '../voice';
-import { ease, fonts, useTheme } from '../theme';
+import { easeInOut, easeOut, fonts, springs, useTheme } from '../theme';
+import { PressableScale, usePresence, useSystemReducedMotion } from './Motion';
 
 export type AskHooks = { onToken: (t: string) => void; onEnd: (error: string | null) => void };
 
@@ -317,7 +316,7 @@ export function VoiceMode({ visible, modelName, onClose, ask, stopAnswer }: Prop
     if (finalSent.current) return;
     finalSent.current = true;
     ExpoSpeechRecognitionModule.abort();
-    level.value = withSpring(0);
+    level.set(withSpring(0, springs.settle));
     const clean = text.trim();
     if (clean) handleText(clean);
     else startListening();
@@ -338,7 +337,7 @@ export function VoiceMode({ visible, modelName, onClose, ask, stopAnswer }: Prop
 
   useSpeechRecognitionEvent('volumechange', (e) => {
     if (!native.current || phaseRef.current !== 'listening') return;
-    level.value = withSpring(Math.max(0, Math.min(1, (e.value + 2) / 12)), { damping: 14, stiffness: 220 });
+    level.set(withSpring(Math.max(0, Math.min(1, (e.value + 2) / 12)), springs.snap));
   });
 
   useSpeechRecognitionEvent('error', (e) => {
@@ -372,13 +371,13 @@ export function VoiceMode({ visible, modelName, onClose, ask, stopAnswer }: Prop
   useEffect(() => {
     if (native.current) return;
     if (phaseRef.current !== 'listening' || !recState.isRecording) {
-      level.value = withSpring(0);
+      level.set(withSpring(0, springs.settle));
       return;
     }
     const db = recState.metering ?? -160;
     const now = Date.now();
     const v = vad.current;
-    level.value = withSpring(Math.max(0, Math.min(1, (db + 60) / 45)), { damping: 14, stiffness: 220 });
+    level.set(withSpring(Math.max(0, Math.min(1, (db + 60) / 45)), springs.snap));
     if (db > -120) noiseFloor.current = noiseFloor.current == null ? db : Math.min(db, noiseFloor.current + 0.15);
     const threshold = Math.max(SPEECH_DB_MIN, Math.min(SPEECH_DB_MAX, (noiseFloor.current ?? -60) + 12));
     if (db > threshold) {
@@ -494,9 +493,17 @@ export function VoiceMode({ visible, modelName, onClose, ask, stopAnswer }: Prop
             ? (error ?? '')
             : '';
 
+  const { mounted, progress } = usePresence(visible, { enterDuration: 240, exitDuration: 190 });
+  const modalStyle = useAnimatedStyle(() => ({
+    opacity: progress.get(),
+    transform: [{ scale: 0.95 + progress.get() * 0.05 }],
+  }));
+
+  if (!mounted) return null;
+
   return (
-    <Modal visible={visible} animationType="fade" onRequestClose={onClose} statusBarTranslucent navigationBarTranslucent>
-      <View style={[styles.root, { backgroundColor: t.bg, paddingTop: insets.top + 8, paddingBottom: insets.bottom + 16 }]}>
+    <Modal visible transparent animationType="none" onRequestClose={onClose} statusBarTranslucent navigationBarTranslucent>
+      <Animated.View style={[styles.root, { backgroundColor: t.bg, paddingTop: insets.top + 8, paddingBottom: insets.bottom + 16 }, modalStyle]}>
         <View style={styles.top}>
           <Text style={[styles.model, { color: t.muted }]}>{modelName} · Sesli sohbet</Text>
           <View style={styles.engine}>
@@ -509,51 +516,48 @@ export function VoiceMode({ visible, modelName, onClose, ask, stopAnswer }: Prop
           <Pressable onPress={onOrbPress} accessibilityLabel={LABELS[phase]} hitSlop={30}>
             <Orb phase={phase} level={level} />
           </Pressable>
-          <Animated.Text key={phase} entering={FadeIn.duration(220)} style={[styles.phase, { color: t.text }]}>
+          <Text key={phase} style={[styles.phase, { color: t.text }]}>
             {LABELS[phase]}
             {phase === 'listening' || phase === 'thinking' || phase === 'transcribing' ? '…' : ''}
-          </Animated.Text>
+          </Text>
           <Text style={[styles.hint, { color: phase === 'error' ? t.danger : t.muted }]}>{hint}</Text>
         </View>
 
         <View style={styles.transcript}>
           {heard ? (
-            <Animated.Text entering={FadeIn.duration(200)} numberOfLines={2} style={[styles.heard, { color: t.muted }]}>
+            <Text numberOfLines={2} style={[styles.heard, { color: t.muted }]}>
               “{heard}”
-            </Animated.Text>
+            </Text>
           ) : null}
           {reply ? (
-            <Animated.Text
-              entering={FadeIn.duration(200)}
-              exiting={FadeOut.duration(150)}
-              numberOfLines={4}
-              style={[styles.reply, { color: t.text }]}
-            >
+            <Text numberOfLines={4} style={[styles.reply, { color: t.text }]}>
               {reply.replace(/[*#`_>]/g, '').slice(-260)}
-            </Animated.Text>
+            </Text>
           ) : null}
         </View>
 
         <View style={styles.controls}>
-          <Pressable
+          <PressableScale
             onPress={togglePause}
+            activeScale={0.95}
             style={({ pressed }) => [styles.ctrl, { backgroundColor: pressed ? t.hover : t.surface2 }]}
             accessibilityLabel={phase === 'paused' ? 'Devam et' : 'Duraklat'}
           >
             <Ionicons name={phase === 'paused' ? 'mic' : 'mic-off'} size={26} color={t.text} />
-          </Pressable>
-          <Pressable
+          </PressableScale>
+          <PressableScale
             onPress={onClose}
+            activeScale={0.95}
             style={({ pressed }) => [styles.ctrl, { backgroundColor: pressed ? t.accentPressed : t.accent }]}
             accessibilityLabel="Sesli sohbeti kapat"
           >
             <Ionicons name="close" size={28} color={t.accentText} />
-          </Pressable>
+          </PressableScale>
         </View>
         <Text style={[styles.credit, { color: t.faint }]}>
           {engine === 'kulak' ? 'Konuşma tanıma: ufakzeka-kulak (ufak AI)\n' : ''}Ses yapay olarak üretilir · Ahenk (CC BY 4.0)
         </Text>
-      </View>
+      </Animated.View>
     </Modal>
   );
 }
@@ -561,6 +565,7 @@ export function VoiceMode({ visible, modelName, onClose, ask, stopAnswer }: Prop
 /** Büyük mihenk taşı: dinlerken sese göre büyür, düşünürken nefes alır, konuşurken izleri sırayla parlar. */
 function Orb({ phase, level }: { phase: Phase; level: SharedValue<number> }) {
   const t = useTheme();
+  const reduced = useSystemReducedMotion();
   const breathe = useSharedValue(0);
   const tilt = useSharedValue(-10);
   const s1 = useSharedValue(1);
@@ -569,41 +574,59 @@ function Orb({ phase, level }: { phase: Phase; level: SharedValue<number> }) {
 
   useEffect(() => {
     [breathe, s1, s2, s3, tilt].forEach((v) => cancelAnimation(v));
+    if (reduced) {
+      breathe.set(0);
+      tilt.set(-10);
+      [s1, s2, s3].forEach((v) => v.set(1));
+      return;
+    }
     if (phase === 'thinking' || phase === 'transcribing' || phase === 'starting') {
-      breathe.value = withRepeat(
-        withSequence(withTiming(1, { duration: 700, easing: ease }), withTiming(0, { duration: 700, easing: ease })),
-        -1,
+      breathe.set(
+        withRepeat(
+          withSequence(withTiming(1, { duration: 700, easing: easeInOut }), withTiming(0, { duration: 700, easing: easeInOut })),
+          -1,
+        ),
       );
-      tilt.value = withTiming(-10, { duration: 300 });
-      [s1, s2, s3].forEach((v) => (v.value = withTiming(1, { duration: 200 })));
+      tilt.set(withTiming(-10, { duration: 280, easing: easeOut }));
+      [s1, s2, s3].forEach((v) => v.set(withTiming(1, { duration: 180, easing: easeOut })));
     } else if (phase === 'speaking') {
-      breathe.value = withTiming(0.3, { duration: 300 });
-      tilt.value = withRepeat(
-        withSequence(withTiming(-6, { duration: 900, easing: ease }), withTiming(-13, { duration: 900, easing: ease })),
-        -1,
+      breathe.set(withTiming(0.3, { duration: 280, easing: easeOut }));
+      tilt.set(
+        withRepeat(
+          withSequence(withTiming(-6, { duration: 900, easing: easeInOut }), withTiming(-13, { duration: 900, easing: easeInOut })),
+          -1,
+        ),
       );
       [s1, s2, s3].forEach((v, i) => {
-        v.value = withDelay(
-          i * 140,
-          withRepeat(withSequence(withTiming(0.35, { duration: 260, easing: ease }), withTiming(1, { duration: 300, easing: ease })), -1),
+        v.set(
+          withDelay(
+            i * 140,
+            withRepeat(
+              withSequence(withTiming(0.35, { duration: 260, easing: easeInOut }), withTiming(1, { duration: 300, easing: easeInOut })),
+              -1,
+            ),
+          ),
         );
       });
     } else {
-      breathe.value = withTiming(0, { duration: 300 });
-      tilt.value = withTiming(-10, { duration: 300 });
-      [s1, s2, s3].forEach((v) => (v.value = withTiming(1, { duration: 200 })));
+      breathe.set(withTiming(0, { duration: 260, easing: easeOut }));
+      tilt.set(withTiming(-10, { duration: 260, easing: easeOut }));
+      [s1, s2, s3].forEach((v) => v.set(withTiming(1, { duration: 180, easing: easeOut })));
     }
+    return () => {
+      [breathe, s1, s2, s3, tilt].forEach((v) => cancelAnimation(v));
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [phase]);
+  }, [phase, reduced]);
 
   const SIZE = 170;
   const H = SIZE * 0.8;
   const stone = useAnimatedStyle(() => ({
-    transform: [{ scale: 1 + level.value * 0.22 + breathe.value * 0.07 }, { rotate: `${tilt.value}deg` }],
+    transform: [{ scale: 1 + level.get() * 0.22 + breathe.get() * 0.07 }, { rotate: `${tilt.get()}deg` }],
   }));
   const halo = useAnimatedStyle(() => ({
-    opacity: interpolate(level.value, [0, 1], [0, 0.55]) + breathe.value * 0.15,
-    transform: [{ scale: 1.15 + level.value * 0.45 + breathe.value * 0.12 }],
+    opacity: interpolate(level.get(), [0, 1], [0, 0.55]) + breathe.get() * 0.15,
+    transform: [{ scale: 1.15 + level.get() * 0.45 + breathe.get() * 0.12 }],
   }));
   const bars = [
     { v: s1, len: 0.3, off: -0.02 },
@@ -650,7 +673,7 @@ function Bar({
   top: number;
   color: string;
 }) {
-  const style = useAnimatedStyle(() => ({ transform: [{ scaleX: v.value }], opacity: 0.5 + v.value * 0.5 }));
+  const style = useAnimatedStyle(() => ({ transform: [{ scaleX: v.get() }], opacity: 0.5 + v.get() * 0.5 }));
   return (
     <Animated.View style={[{ position: 'absolute', width, height, left, top, borderRadius: height / 2, backgroundColor: color }, style]} />
   );

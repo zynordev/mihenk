@@ -16,11 +16,12 @@ const light = {
   strong: '#111214', // --cizgi-guclu
   text: '#111214', // --yazi
   body: '#111214', // --metin
-  muted: '#6B6B6B', // --ikincil
-  faint: '#8A8882', // --soluk
+  muted: '#5B5A55', // --ikincil (WCAG AA >= 4.5:1 bg/surface/surface2)
+  faint: '#686660', // --soluk (WCAG AA >= 4.5:1 bg/surface/surface2)
   accent: '#E30613', // --kirmizi
   accentPressed: '#C20510',
   accentSoft: 'rgba(227, 6, 19, 0.08)',
+  selection: 'rgba(227, 6, 19, 0.20)',
   accentText: '#FFFFFF',
   userBubble: '#ECEAE4',
   userText: '#111214',
@@ -43,11 +44,12 @@ const dark: typeof light = {
   strong: '#F4F3F0',
   text: '#F4F3F0',
   body: '#E5E3DD',
-  muted: '#A19F99',
-  faint: '#75736E',
+  muted: '#A6A39D',
+  faint: '#8E8B84',
   accent: '#E30613',
   accentPressed: '#C20510',
   accentSoft: 'rgba(227, 6, 19, 0.14)',
+  selection: 'rgba(227, 6, 19, 0.32)',
   accentText: '#FFFFFF',
   userBubble: '#1F2024',
   userText: '#F4F3F0',
@@ -70,9 +72,31 @@ export const fonts = {
   mono: 'IBMPlexMono_400Regular',
 };
 
-// Sitedeki --egri: cubic-bezier(.2, .7, .2, 1)
-export const ease = Easing.bezier(0.2, 0.7, 0.2, 1);
-export const spring = { damping: 22, stiffness: 240, mass: 0.9 };
+// Hareket sabitleri: emilkowalski/skills (animate-expo, STANDARDS.md) ve Material 3 token rehberinden alinmistir.
+// Guclu ease-out giris/cikislarda aninda yanit hissi verir; cikislar girislerden ~%20 daha hizlidir.
+export const easeOut = Easing.bezier(0.23, 1, 0.32, 1);
+export const easeInOut = Easing.bezier(0.77, 0, 0.175, 1);
+export const easeSheet = Easing.bezier(0.32, 0.72, 0, 1);
+export const ease = easeOut;
+
+export const duration = {
+  press: 120,
+  micro: 160,
+  enter: 220,
+  exit: 175,
+  sheetEnter: 280,
+  sheetExit: 220,
+} as const;
+
+// Reanimated 4 / Apple iki parametreli yaylar (dampingRatio = 1 asmasiz, 0.8 hafif canli)
+export const springs = {
+  settle: { duration: 400, dampingRatio: 1 },
+  snap: { duration: 400, dampingRatio: 0.8 },
+  sheet: { duration: 300, dampingRatio: 0.8, overshootClamping: true },
+  dismiss: { duration: 300, dampingRatio: 1, overshootClamping: true },
+} as const;
+
+export const spring = springs.sheet;
 
 export function resolveTheme(pref: ThemePref, system: string | null | undefined): Theme {
   const mode = pref === 'system' ? (system === 'dark' ? 'dark' : 'light') : pref;

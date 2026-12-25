@@ -84,6 +84,7 @@
         }
       ],
       "./plugins/withReleaseSigning",
+      "./plugins/withSelectionAccent",
       "expo-asset"
     ]
   }

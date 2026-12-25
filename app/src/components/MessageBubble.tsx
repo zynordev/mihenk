@@ -1,16 +1,17 @@
-import { memo, useState } from 'react';
+import { useEffect, memo, useMemo, useState } from 'react';
 import { Platform, Image, Pressable, StyleSheet, Text, View } from 'react-native';
 import Markdown from 'react-native-markdown-display';
+import Animated, { cancelAnimation, useAnimatedStyle, useSharedValue, withRepeat, withSequence, withTiming } from 'react-native-reanimated';
 import * as Clipboard from 'expo-clipboard';
 import * as Haptics from 'expo-haptics';
 import * as WebBrowser from 'expo-web-browser';
 import { Ionicons } from '@expo/vector-icons';
 import type { Message } from '../db';
-import Animated, { FadeIn, FadeInDown, LinearTransition } from 'react-native-reanimated';
 import { BrandMark } from './BrandMark';
 import { Feedback, type FeedbackInfo } from './Feedback';
-import { mdStyles } from './mdStyles';
+import { mdRules, mdStyles } from './mdStyles';
 import { CompareButton, ComparisonCard, ModelLabel } from './Compare';
+import { PressableScale, useSystemReducedMotion } from './Motion';
 import { getModel, useModels, type ModelId } from '../models';
 import { PdfCard, usePdfViewer } from './PdfCard';
 import { splitPdf } from '../pdf';
@@ -19,7 +20,7 @@ import { Cizim } from './Cizim';
 import { cizimMi } from '../cizim';
 import { matematik } from '../metin';
 import { Gorseller, gorselAyir } from './Gorseller';
-import { ease, fonts, useTheme } from '../theme';
+import { easeInOut, fonts, useTheme } from '../theme';
 
 const WEB = Platform.OS === 'web';
 
@@ -48,6 +49,7 @@ type Props = {
   onRetry?: (messageId: string) => void;
   /** Yalnız tamamlanmış asistan cevaplarında: değerlendirme */
   feedback?: FeedbackInfo;
+  onFeedbackInteracted?: () => void;
   /** Verilirse cevabın altında "… ile karşılaştır" düğmesi çıkar */
   onCompare?: (messageId: string, model: ModelId) => void;
   compareDisabled?: boolean;
@@ -57,10 +59,12 @@ type Props = {
   compareBusyId?: string | null;
 };
 
-function MessageBubbleImpl({ message, streaming, status, onRetry, feedback, onCompare, compareDisabled, compareBusyId, question }: Props) {
+function MessageBubbleImpl({ message, streaming, status, onRetry, feedback, onFeedbackInteracted, onCompare, compareDisabled, compareBusyId, question }: Props) {
   const t = useTheme();
   const [showThinking, setShowThinking] = useState(false);
   const [copied, setCopied] = useState(false);
+  const markdownStyles = useMemo(() => mdStyles(t), [t]);
+  const markdownRules = useMemo(() => mdRules(t), [t]);
 
   const ayrik = gorselAyir(message.role === 'assistant' ? message.content : '');
   const { text, doc, writing } = splitPdf(ayrik.metin);
@@ -84,28 +88,47 @@ function MessageBubbleImpl({ message, streaming, status, onRetry, feedback, onCo
 
   const actionButtons = (
     <>
-      <Pressable onPress={copy} hitSlop={8} style={styles.inline} accessibilityLabel="Kopyala">
-        <Ionicons name={copied ? 'checkmark' : 'copy-outline'} size={16} color={t.muted} />
-        {WEB ? null : <Text style={[styles.small, { color: t.muted }]}>{copied ? 'Kopyalandı' : 'Kopyala'}</Text>}
-      </Pressable>
+      <PressableScale
+        onPress={copy}
+        hitSlop={8}
+        activeScale={0.94}
+        style={({ pressed }) => [styles.iconBtn, pressed && { backgroundColor: t.hover }]}
+        accessibilityRole="button"
+        accessibilityLabel={copied ? 'Kopyalandı' : 'Kopyala'}
+        accessibilityState={{ selected: copied }}
+      >
+        <Ionicons name={copied ? 'checkmark' : 'copy-outline'} size={18} color={copied ? t.ok : t.muted} />
+      </PressableScale>
       {!doc && message.role === 'assistant' ? (
-        <Pressable onPress={pdfView.show} hitSlop={8} style={styles.inline} accessibilityLabel="PDF olarak görüntüle">
-          <Ionicons name="document-text-outline" size={16} color={t.muted} />
-          {WEB ? null : <Text style={[styles.small, { color: t.muted }]}>PDF</Text>}
-        </Pressable>
+        <PressableScale
+          onPress={pdfView.show}
+          hitSlop={8}
+          activeScale={0.94}
+          style={({ pressed }) => [styles.iconBtn, pressed && { backgroundColor: t.hover }]}
+          accessibilityRole="button"
+          accessibilityLabel="PDF olarak görüntüle"
+        >
+          <Ionicons name="document-text-outline" size={18} color={t.muted} />
+        </PressableScale>
       ) : null}
       {onRetry ? (
-        <Pressable onPress={() => onRetry(message.id)} hitSlop={8} style={styles.inline} accessibilityLabel="Yeniden oluştur">
-          <Ionicons name="refresh" size={16} color={t.muted} />
-          {WEB ? null : <Text style={[styles.small, { color: t.muted }]}>Yeniden</Text>}
-        </Pressable>
+        <PressableScale
+          onPress={() => onRetry(message.id)}
+          hitSlop={8}
+          activeScale={0.94}
+          style={({ pressed }) => [styles.iconBtn, pressed && { backgroundColor: t.hover }]}
+          accessibilityRole="button"
+          accessibilityLabel="Yeniden oluştur"
+        >
+          <Ionicons name="refresh" size={18} color={t.muted} />
+        </PressableScale>
       ) : null}
     </>
   );
 
   if (message.role === 'user') {
     return (
-      <Animated.View entering={FadeInDown.duration(240).easing(ease)} style={styles.userRow}>
+      <View style={styles.userRow}>
         {message.imageUri ? <Image source={{ uri: message.imageUri }} style={styles.userImage} /> : null}
         {message.docName ? (
           <View style={styles.userDoc}>
@@ -115,17 +138,17 @@ function MessageBubbleImpl({ message, streaming, status, onRetry, feedback, onCo
             </Text>
           </View>
         ) : null}
-        <Pressable onLongPress={copy} style={[styles.userBubble, { backgroundColor: t.userBubble }]}>
-          <Text selectable style={{ color: t.userText, fontSize: 16.5, lineHeight: 24, fontFamily: fonts.sans }}>
+        <View style={[styles.userBubble, { backgroundColor: t.userBubble }]}>
+          <Text selectable selectionColor={t.selection} style={{ color: t.userText, fontSize: 17, lineHeight: 25, fontFamily: fonts.sans }}>
             {message.content}
           </Text>
-        </Pressable>
-      </Animated.View>
+        </View>
+      </View>
     );
   }
 
   return (
-    <Animated.View entering={FadeIn.duration(220)} layout={LinearTransition.duration(180).easing(ease)} style={styles.assistantRow}>
+    <View style={styles.assistantRow}>
       {message.thinking ? (
         <Pressable onPress={() => setShowThinking((v) => !v)} style={[styles.thinkBox, { borderColor: t.border }]}>
           <View style={styles.inline}>
@@ -138,10 +161,10 @@ function MessageBubbleImpl({ message, streaming, status, onRetry, feedback, onCo
       ) : null}
 
       {streaming && (!message.content || status === 'Düşünüyor') ? (
-        <Animated.View entering={FadeIn.duration(200)} style={[styles.inline, { paddingVertical: 6 }]}>
+        <View style={[styles.inline, { paddingVertical: 6 }]}>
           <BrandMark size={22} pulse />
           <Text style={[styles.small, { color: t.muted }]}>{status || 'Yanıt hazırlanıyor'}…</Text>
-        </Animated.View>
+        </View>
       ) : null}
 
       {message.comparisons?.length && feedback ? <ModelLabel model={feedback.model} /> : null}
@@ -152,7 +175,7 @@ function MessageBubbleImpl({ message, streaming, status, onRetry, feedback, onCo
           ) : p.cizim != null ? (
             <Cizim key={i} json={p.cizim} bitti={!streaming || p.kapali} />
           ) : (
-            <Markdown key={i} style={mdStyles(t)} onLinkPress={openLink}>
+            <Markdown key={i} style={markdownStyles} rules={markdownRules} onLinkPress={openLink}>
               {matematik(p.metin)}
             </Markdown>
           ),
@@ -164,6 +187,7 @@ function MessageBubbleImpl({ message, streaming, status, onRetry, feedback, onCo
           <Text style={[styles.small, { color: t.muted }]}>PDF yazılıyor…</Text>
         </View>
       ) : null}
+      {streaming && message.content ? <StreamingDot color={t.accent} /> : null}
 
       {ayrik.konu && !doc && !/```(cizim|grafik)/.test(text) ? <Gorseller konu={ayrik.konu} /> : null}
       {message.sources && message.sources.length > 0 ? (
@@ -202,9 +226,16 @@ function MessageBubbleImpl({ message, streaming, status, onRetry, feedback, onCo
 
       {!streaming && message.content ? (
         feedback ? (
-          <Feedback messageId={message.id} response={message.content} info={feedback} left={actionButtons}>
+          <Feedback messageId={message.id} response={message.content} info={feedback} onInteracted={onFeedbackInteracted} left={actionButtons}>
             {message.comparisons?.map((c) => (
-              <ComparisonCard key={c.id} item={c} streaming={c.id === compareBusyId} status={status ?? null} prompt={feedback.prompt} />
+              <ComparisonCard
+                key={c.id}
+                item={c}
+                streaming={c.id === compareBusyId}
+                status={status ?? null}
+                prompt={feedback.prompt}
+                onInteracted={onFeedbackInteracted}
+              />
             ))}
             {onCompare ? (
               <CompareButton
@@ -219,7 +250,7 @@ function MessageBubbleImpl({ message, streaming, status, onRetry, feedback, onCo
           <View style={styles.actions}>{actionButtons}</View>
         )
       ) : null}
-    </Animated.View>
+    </View>
   );
 }
 
@@ -237,19 +268,49 @@ function WrittenBy({ model }: { model: string }) {
 
 export const MessageBubble = memo(MessageBubbleImpl);
 
+/** Akis sirasinda metnin altinda yumusak sekilde nefes alan kirmizi nokta. */
+function StreamingDot({ color }: { color: string }) {
+  const reduced = useSystemReducedMotion();
+  const v = useSharedValue(1);
+
+  useEffect(() => {
+    cancelAnimation(v);
+    if (reduced) v.set(0.85);
+    else {
+      v.set(
+        withRepeat(
+          withSequence(withTiming(0.28, { duration: 480, easing: easeInOut }), withTiming(1, { duration: 480, easing: easeInOut })),
+          -1,
+        ),
+      );
+    }
+    return () => cancelAnimation(v);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [reduced]);
+
+  const st = useAnimatedStyle(() => ({
+    opacity: v.get(),
+    transform: [{ scale: 0.85 + v.get() * 0.15 }],
+  }));
+
+  return <Animated.View style={[styles.streamDot, { backgroundColor: color }, st]} accessibilityLabel="Yazıyor" />;
+}
+
 const styles = StyleSheet.create({
-  userRow: { ...(WEB ? { marginTop: 18 } : null), alignItems: 'flex-end', marginVertical: 6, gap: 6 },
-  userBubble: { maxWidth: '85%', borderRadius: 22, borderBottomRightRadius: 8, paddingHorizontal: 16, paddingVertical: 11 },
+  userRow: { ...(WEB ? { marginTop: 18 } : null), alignItems: 'flex-end', marginVertical: 8, gap: 6 },
+  userBubble: { maxWidth: '84%', borderRadius: 22, borderBottomRightRadius: 8, paddingHorizontal: 17, paddingVertical: 12 },
   userImage: { width: 180, height: 180, borderRadius: 14 },
   userDoc: { flexDirection: 'row', alignItems: 'center', gap: 4, maxWidth: '80%' },
-  assistantRow: { marginVertical: 8 },
+  assistantRow: { marginVertical: 10 },
   inline: { flexDirection: 'row', alignItems: 'center', gap: 6 },
-  small: { fontSize: 13.5, fontFamily: fonts.sans },
-  thinkBox: { borderWidth: 1, borderRadius: 12, padding: 10, marginBottom: 8 },
-  thinkText: { marginTop: 8, fontSize: 13, lineHeight: 19 },
-  sources: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: 2 },
-  sourceChip: { borderWidth: 1, borderRadius: 999, paddingHorizontal: 10, paddingVertical: 5 },
-  errorBox: { flexDirection: 'row', alignItems: 'center', gap: 10, borderWidth: 1, borderRadius: 12, padding: 10, marginTop: 4 },
-  actions: { flexDirection: 'row', gap: 18, marginTop: 2 },
+  small: { fontSize: 13.5, lineHeight: 19, fontFamily: fonts.sans },
+  thinkBox: { borderWidth: StyleSheet.hairlineWidth, borderRadius: 14, paddingHorizontal: 12, paddingVertical: 10, marginBottom: 10 },
+  thinkText: { marginTop: 8, fontSize: 14, lineHeight: 21, fontFamily: fonts.sans },
+  sources: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: 6 },
+  sourceChip: { borderWidth: StyleSheet.hairlineWidth, borderRadius: 999, paddingHorizontal: 11, paddingVertical: 6 },
+  errorBox: { flexDirection: 'row', alignItems: 'center', gap: 10, borderWidth: 1, borderRadius: 12, padding: 12, marginTop: 6 },
+  actions: { flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 6, marginLeft: -7 },
+  iconBtn: { width: 32, height: 32, borderRadius: 16, alignItems: 'center', justifyContent: 'center' },
+  streamDot: { width: 9, height: 9, borderRadius: 4.5, marginTop: -2, marginBottom: 4 },
   writtenBy: { fontSize: 12.5, fontFamily: fonts.sans, marginTop: 2, marginBottom: 8 },
 });

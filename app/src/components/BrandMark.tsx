@@ -1,7 +1,8 @@
 import { useEffect } from 'react';
 import { StyleSheet, View } from 'react-native';
 import Animated, { cancelAnimation, useAnimatedStyle, useSharedValue, withRepeat, withSequence, withTiming } from 'react-native-reanimated';
-import { ease, useTheme } from '../theme';
+import { easeInOut, easeOut, useTheme } from '../theme';
+import { useSystemReducedMotion } from './Motion';
 
 const STREAKS = [
   { len: 0.3, off: -0.02 },
@@ -12,22 +13,26 @@ const STREAKS = [
 /** Mihenk işareti: üzerinde sürtme izleri olan bir mihenk taşı. "pulse" açıkken izler sırayla parlar. */
 export function BrandMark({ size = 40, pulse = false }: { size?: number; pulse?: boolean }) {
   const t = useTheme();
+  const reduced = useSystemReducedMotion();
   const s = useSharedValue(1);
 
   useEffect(() => {
-    if (pulse) {
-      s.value = withRepeat(
-        withSequence(withTiming(0.88, { duration: 560, easing: ease }), withTiming(1, { duration: 560, easing: ease })),
-        -1,
+    cancelAnimation(s);
+    if (pulse && !reduced) {
+      s.set(
+        withRepeat(
+          withSequence(withTiming(0.88, { duration: 560, easing: easeInOut }), withTiming(1, { duration: 560, easing: easeInOut })),
+          -1,
+        ),
       );
     } else {
-      cancelAnimation(s);
-      s.value = withTiming(1, { duration: 200 });
+      s.set(reduced ? 1 : withTiming(1, { duration: 180, easing: easeOut }));
     }
+    return () => cancelAnimation(s);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [pulse]);
+  }, [pulse, reduced]);
 
-  const style = useAnimatedStyle(() => ({ transform: [{ scale: s.value }, { rotate: '-10deg' }] }));
+  const style = useAnimatedStyle(() => ({ transform: [{ scale: s.get() }, { rotate: '-10deg' }] }));
 
   const w = size;
   const h = size * 0.8;

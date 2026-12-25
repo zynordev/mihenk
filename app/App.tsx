@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ComponentRef, type ReactNode } from 'react';
-import { AppState, Keyboard, KeyboardAvoidingView, Platform, Pressable, useWindowDimensions, StyleSheet, Text, View } from 'react-native';
-import Animated, { FadeIn, FadeInDown, FadeOut, FadeOutUp, LinearTransition } from 'react-native-reanimated';
+import { AccessibilityInfo, AppState, FlatList, Keyboard, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import Animated, { useAnimatedStyle } from 'react-native-reanimated';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
@@ -14,7 +14,7 @@ import { Barlow_600SemiBold } from '@expo-google-fonts/barlow/600SemiBold';
 import { Newsreader_400Regular } from '@expo-google-fonts/newsreader/400Regular';
 import { Newsreader_500Medium } from '@expo-google-fonts/newsreader/500Medium';
 import { IBMPlexMono_400Regular } from '@expo-google-fonts/ibm-plex-mono/400Regular';
-import { Ionicons } from '@expo/vector-icons';
+import { Feather, Ionicons } from '@expo/vector-icons';
 import { secilen } from './src/dosya';
 import * as DocumentPicker from 'expo-document-picker';
 import { ApiError, getStatus, quotaShare, type Quota, streamChat, uploadPdf, type DocRef, type HistoryTurn } from './src/api';
@@ -22,7 +22,7 @@ import * as db from './src/db';
 import type { Conversation, Message } from './src/db';
 import { DEFAULT_MODEL, getModel, useModels, type ModelId } from './src/models';
 import { loadCatalog, refreshCatalog } from './src/katalog';
-import { ease, fonts, resolveTheme, ThemeContext, useColorScheme, useTheme, type ThemePref } from './src/theme';
+import { fonts, resolveTheme, ThemeContext, useColorScheme, useTheme, type ThemePref } from './src/theme';
 import { MessageBubble } from './src/components/MessageBubble';
 import { Composer, type Attachment, type ComposerHandle } from './src/components/Composer';
 import { SettingsSheet } from './src/components/Panels';
@@ -32,6 +32,7 @@ import { Drawer } from './src/components/Drawer';
 import { BrandMark } from './src/components/BrandMark';
 import { VoiceMode, type AskHooks } from './src/components/VoiceMode';
 import { OverlayContext } from './src/components/Overlay';
+import { PressableScale, usePresence } from './src/components/Motion';
 import { Intro } from './src/components/Intro';
 import { UpdateSheet } from './src/components/UpdateSheet';
 import { uzunYanit } from './src/arkaplan';
@@ -140,6 +141,7 @@ function ChatScreen({ themePref, onTheme }: { themePref: ThemePref; onTheme: (p:
   const [keyboardOpen, setKeyboardOpen] = useState(false);
   const [hello] = useState(greeting);
   const [voiceOpen, setVoiceOpen] = useState(false);
+  const [feedbackDoneInChat, setFeedbackDoneInChat] = useState(false);
   const [overlayNode, setOverlayNode] = useState<ReactNode>(null);
   const hostRef = useRef<ComponentRef<typeof View>>(null);
   const overlayApi = useMemo(() => ({ show: setOverlayNode, hostRef }), []);
@@ -159,14 +161,34 @@ function ChatScreen({ themePref, onTheme }: { themePref: ThemePref; onTheme: (p:
     if (model.id !== modelId) setModelId(model.id);
   }, [model.id, modelId]);
 
+  const lastToastRef = useRef<string | null>(toast);
+  if (toast) lastToastRef.current = toast;
+  const { mounted: toastMounted, progress: toastProgress } = usePresence(!!toast, { enterDuration: 240, exitDuration: 180 });
+  const toastStyle = useAnimatedStyle(() => ({
+    opacity: toastProgress.get(),
+    transform: [{ translateY: (1 - toastProgress.get()) * 8 }],
+  }));
+
+  const { mounted: suggestionsMounted, progress: suggestionsProgress } = usePresence(!keyboardOpen, { enterDuration: 200, exitDuration: 150 });
+  const suggestionsStyle = useAnimatedStyle(() => ({
+    opacity: suggestionsProgress.get(),
+    transform: [{ translateY: (1 - suggestionsProgress.get()) * 8 }],
+  }));
+
   const feedbackCache = useRef(new Map<string, { key: string; info: { ask: boolean; model: string; prompt: string } }>());
-  // Değerlendirme: sohbetin ilk cevabında "Beğendiniz mi?" kartı, diğerlerinde yalnız 👍👎
-  const firstAssistantId = useMemo(() => messages.find((m) => m.role === 'assistant' && !m.error && m.content)?.id, [messages]);
+  // Değerlendirme kartı ilk mesajda veya kısa selamlaşmada çıkmaz:
+  // en az 3 tamamlanmış yanıtta ya da 2. turdan itibaren nitelikli (>=200 karakter) ilk yanıtta sorulur.
+  const feedbackAskId = useMemo(() => {
+    if (feedbackDoneInChat) return undefined;
+    const done = messages.filter((m) => m.role === 'assistant' && !m.error && m.content.trim().length > 0);
+    return done.find((m, idx) => idx >= 2 || (idx >= 1 && m.content.trim().length >= 200))?.id;
+  }, [messages, feedbackDoneInChat]);
+  const onFeedbackInteracted = useCallback(() => setFeedbackDoneInChat(true), []);
   const feedbackFor = (m: Message) => {
     const i = messages.findIndex((x) => x.id === m.id);
     let prompt = '';
     for (let j = i - 1; j >= 0; j--) if (messages[j].role === 'user') { prompt = messages[j].content; break; }
-    const info = { ask: !WEB && m.id === firstAssistantId && !m.comparisons?.length, model: m.model ?? conversation?.model ?? modelId, prompt };
+    const info = { ask: !WEB && m.id === feedbackAskId && !m.comparisons?.length, model: m.model ?? conversation?.model ?? modelId, prompt };
     // Aynı içerik için aynı nesne: mesaj balonları (memo) akış sırasında boşuna yeniden çizilmesin
     const key = `${info.ask}|${info.model}|${prompt}`;
     const prev = feedbackCache.current.get(m.id);
@@ -281,6 +303,7 @@ function ChatScreen({ themePref, onTheme }: { themePref: ThemePref; onTheme: (p:
 
   const newChat = useCallback(() => {
     abortRef.current?.abort();
+    setFeedbackDoneInChat(false);
     abortRef.current = null;
     setBusyId(null);
     setStatus(null);
@@ -295,6 +318,7 @@ function ChatScreen({ themePref, onTheme }: { themePref: ThemePref; onTheme: (p:
 
   const openChat = async (c: Conversation) => {
     abortRef.current?.abort();
+    setFeedbackDoneInChat(false);
     abortRef.current = null;
     setBusyId(null);
     setStatus(null);
@@ -308,6 +332,10 @@ function ChatScreen({ themePref, onTheme }: { themePref: ThemePref; onTheme: (p:
     setDoc(await db.getConversationDoc(c.id));
     if (getModel(c.model).available) setModelId(c.model as ModelId);
     setDrawerOpen(false);
+    const ratingChecks = await Promise.all(
+      loaded.filter((m) => m.role === 'assistant').map((m) => db.getSetting(`rating:${m.id}`)),
+    );
+    if (ratingChecks.some((v) => v === '1' || v === '-1' || v === 'x')) setFeedbackDoneInChat(true);
   };
 
   /** Asistan yanıtını üretir; userMsg zaten veritabanında olmalı. */
@@ -327,17 +355,73 @@ function ChatScreen({ themePref, onTheme }: { themePref: ThemePref; onTheme: (p:
     const ac = new AbortController();
     abortRef.current = ac;
     let content = '';
+    let shown = '';
     let thought = '';
     let sources: Message['sources'] = null;
     let flushTimer: ReturnType<typeof setTimeout> | null = null;
+    let paceTimer: ReturnType<typeof setInterval> | null = null;
+    let reduceMotion = false;
+    AccessibilityInfo.isReduceMotionEnabled()
+      .then((v) => {
+        reduceMotion = v;
+      })
+      .catch(() => {});
 
-    const flush = () => {
-      flushTimer = null;
+    const render = (text: string) => {
       if (conversationRef.current?.id !== conv.id) return;
-      setMessages((ms) => ms.map((m) => (m.id === assistant.id ? { ...m, content, thinking: thought || null, sources } : m)));
+      setMessages((ms) => ms.map((m) => (m.id === assistant.id ? { ...m, content: text, thinking: thought || null, sources } : m)));
     };
-    const scheduleFlush = () => {
-      if (!flushTimer) flushTimer = setTimeout(flush, 50);
+    const safeSlice = (src: string, len: number) => {
+      if (len >= src.length) return src;
+      const code = src.charCodeAt(len - 1);
+      // Emoji / surrogate ciftini ortadan bolme
+      if (code >= 0xd800 && code <= 0xdbff) return src.slice(0, len + 1);
+      return src.slice(0, len);
+    };
+    const stopPace = () => {
+      if (paceTimer) {
+        clearInterval(paceTimer);
+        paceTimer = null;
+      }
+    };
+    const flushMeta = () => {
+      flushTimer = null;
+      render(shown);
+    };
+    const scheduleMeta = () => {
+      if (!flushTimer) flushTimer = setTimeout(flushMeta, 50);
+    };
+    const tickPace = () => {
+      if (ac.signal.aborted) {
+        stopPace();
+        return;
+      }
+      if (reduceMotion) {
+        shown = content;
+        render(shown);
+        stopPace();
+        return;
+      }
+      const rem = content.length - shown.length;
+      if (rem <= 0) {
+        stopPace();
+        return;
+      }
+      // Kucuk farklarda yumusak akis, buyuk patlamalarda gecikme birikmesin diye uyarlanir hiz
+      const step = rem <= 8 ? 2 : rem <= 24 ? 3 : rem <= 80 ? Math.ceil(rem / 10) : Math.ceil(rem / 6);
+      shown = safeSlice(content, shown.length + step);
+      render(shown);
+    };
+    const scheduleText = () => {
+      if (reduceMotion) {
+        shown = content;
+        scheduleMeta();
+        return;
+      }
+      if (!paceTimer) {
+        tickPace();
+        if (shown.length < content.length) paceTimer = setInterval(tickPace, 24);
+      }
     };
 
     const bitti = hooks ? null : uzunYanit(); // sesli sohbette yanıt zaten okunur
@@ -354,17 +438,17 @@ function ChatScreen({ themePref, onTheme }: { themePref: ThemePref; onTheme: (p:
           onSources: (s) => {
             if (s.length) sources = s;
             setStatus('Yanıt yazılıyor');
-            scheduleFlush();
+            scheduleMeta();
           },
           onThinking: (x) => {
             thought += x;
             setStatus('Düşünüyor');
-            scheduleFlush();
+            scheduleMeta();
           },
           onToken: (x) => {
             content += x;
             hooks?.onToken(x);
-            scheduleFlush();
+            scheduleText();
           },
           // Sayaç Magibu içindir; işlemci modellerinin ayrı sınırı var
           onDone: (d) => d.remaining != null && convModel.backend === 'magibu' && setQuota(quotaShare(d)),
@@ -381,6 +465,18 @@ function ChatScreen({ themePref, onTheme }: { themePref: ThemePref; onTheme: (p:
       }
     }
     if (flushTimer) clearTimeout(flushTimer);
+    stopPace();
+    // Normal bitiste son kalan birkaç karakteri hizlica akit (en fazla ~180ms)
+    if (!ac.signal.aborted && !error && !reduceMotion && shown.length < content.length) {
+      for (let i = 0; i < 8 && shown.length < content.length && !ac.signal.aborted; i++) {
+        await new Promise((r) => setTimeout(r, 22));
+        if (ac.signal.aborted) break;
+        const rem = content.length - shown.length;
+        const step = Math.max(4, Math.ceil(rem / (8 - i)));
+        shown = safeSlice(content, shown.length + step);
+        render(shown);
+      }
+    }
     if (ac.signal.aborted && !content) error = error ?? 'Yanıt durduruldu.';
     hooks?.onEnd(error && !(ac.signal.aborted && hooks) ? error : null);
     if (!error) Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
@@ -592,17 +688,18 @@ function ChatScreen({ themePref, onTheme }: { themePref: ThemePref; onTheme: (p:
     >
       <View style={[styles.header, { paddingTop: insets.top + 4 }, WEB && { height: 52, paddingTop: 0, paddingBottom: 0, paddingLeft: 56, paddingRight: 14 }]}>
         {WEB ? null : (
-        <Pressable
+        <PressableScale
           onPress={() => {
             Keyboard.dismiss();
             setDrawerOpen(true);
           }}
-          hitSlop={10}
+          hitSlop={6}
+          activeScale={0.94}
           style={({ pressed }) => [styles.headerBtn, pressed && { backgroundColor: t.hover }]}
           accessibilityLabel="Sohbetler"
         >
           <Ionicons name="reorder-two-outline" size={28} color={t.text} />
-        </Pressable>
+        </PressableScale>
         )}
         {!empty ? (
           <Text numberOfLines={1} style={[styles.headerTitle, { color: t.text }, WEB && { textAlign: 'left', fontSize: 15 }]}>
@@ -611,35 +708,36 @@ function ChatScreen({ themePref, onTheme }: { themePref: ThemePref; onTheme: (p:
         ) : (
           <View style={{ flex: 1 }} />
         )}
-        <Pressable
+        <PressableScale
           onPress={newChat}
           disabled={empty}
-          hitSlop={10}
+          hitSlop={6}
+          activeScale={0.94}
           style={({ pressed }) => [styles.headerBtn, WEB && ekranW >= 900 && { display: 'none' as const }, { opacity: empty ? 0 : 1 }, pressed && { backgroundColor: t.hover }]}
           accessibilityLabel="Yeni sohbet"
         >
-          <Ionicons name="create-outline" size={24} color={t.text} />
-        </Pressable>
+          <Feather name="edit" size={20} color={t.text} />
+        </PressableScale>
       </View>
 
       <OverlayContext.Provider value={overlayApi}>
         <KeyboardAvoidingView style={{ flex: 1 }} behavior="padding">
           <View style={{ flex: 1 }}>
             {empty ? (
-              <Animated.View
+              <ScrollView
                 key="empty"
-                entering={FadeIn.duration(260)}
-                exiting={WEB ? undefined : FadeOutUp.duration(180)}
-                layout={WEB ? undefined : LinearTransition.duration(240).easing(ease)}
-                style={[styles.empty, keyboardOpen && styles.emptyKb, WEB && styles.webBas]}
+                style={{ flex: 1 }}
+                contentContainerStyle={[styles.empty, keyboardOpen && styles.emptyKb, WEB && styles.webBas]}
+                keyboardShouldPersistTaps="handled"
+                showsVerticalScrollIndicator={false}
+                bounces={false}
               >
                 <BrandMark size={WEB ? 38 : keyboardOpen ? 40 : 52} />
                 <Text style={[styles.hello, { color: t.text }, keyboardOpen && { fontSize: 24, lineHeight: 31 }, WEB && { fontSize: ekranW < 600 ? 27 : 38, lineHeight: ekranW < 600 ? 34 : 48, letterSpacing: -0.8 }]}>{hello}</Text>
-                {!keyboardOpen && !WEB ? (
+                {suggestionsMounted && !WEB ? (
                   <Animated.View
-                    entering={FadeInDown.duration(260).delay(80).easing(ease)}
-                    exiting={FadeOut.duration(120)}
-                    style={styles.suggestions}
+                    pointerEvents={!keyboardOpen ? 'auto' : 'none'}
+                    style={[styles.suggestions, suggestionsStyle]}
                   >
                     {SUGGESTIONS.map((s) => (
                       <Pressable
@@ -658,16 +756,16 @@ function ChatScreen({ themePref, onTheme }: { themePref: ThemePref; onTheme: (p:
                         ]}
                       >
                         <Ionicons name={s.icon} size={18} color={t.accent} />
-                        <Text style={[styles.suggestionText, { color: t.text }]} numberOfLines={1}>
+                        <Text style={[styles.suggestionText, { color: t.text }]} numberOfLines={2}>
                           {s.text}
                         </Text>
                       </Pressable>
                     ))}
                   </Animated.View>
                 ) : null}
-              </Animated.View>
+              </ScrollView>
             ) : (
-              <Animated.FlatList
+              <FlatList
                 key="list"
                 inverted
                 data={reversed}
@@ -687,6 +785,7 @@ function ChatScreen({ themePref, onTheme }: { themePref: ThemePref; onTheme: (p:
                     status={item.id === busyId || comparing ? status : null}
                     onRetry={item.role === 'assistant' && item.id === lastAssistantId && !busyId ? onRetry : undefined}
                     feedback={item.role === 'assistant' && !item.error && item.id !== busyId ? feedbackFor(item) : undefined}
+                    onFeedbackInteracted={onFeedbackInteracted}
                     onCompare={comparable ? onCompare : undefined}
                     compareDisabled={!!busyId}
                     compareBusyId={comparing ? busyId : null}
@@ -697,13 +796,12 @@ function ChatScreen({ themePref, onTheme }: { themePref: ThemePref; onTheme: (p:
               />
             )}
 
-            {toast ? (
+            {toastMounted && lastToastRef.current ? (
               <Animated.View
-                entering={FadeInDown.duration(200)}
-                exiting={FadeOut.duration(160)}
-                style={[styles.toast, { backgroundColor: t.text }]}
+                pointerEvents="none"
+                style={[styles.toast, { backgroundColor: t.text }, toastStyle]}
               >
-                <Text style={{ color: t.bg, fontFamily: fonts.sansMedium }}>{toast}</Text>
+                <Text style={{ color: t.bg, fontFamily: fonts.sansMedium }}>{toast ?? lastToastRef.current}</Text>
               </Animated.View>
             ) : null}
 
@@ -811,16 +909,17 @@ function ChatScreen({ themePref, onTheme }: { themePref: ThemePref; onTheme: (p:
 }
 
 const styles = StyleSheet.create({
-  header: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 10, paddingBottom: 6 },
-  headerBtn: { width: 44, height: 44, borderRadius: 22, alignItems: 'center', justifyContent: 'center' },
-  headerTitle: { flex: 1, textAlign: 'center', fontSize: 16, fontFamily: fonts.sansSemi },
-  list: { ...(Platform.OS === 'web' ? { flexGrow: 1, justifyContent: 'flex-end', /* ters liste: kısa sohbet yukarıdan başlar */ width: '100%', maxWidth: 768, alignSelf: 'center' } : null), paddingHorizontal: 18, paddingVertical: 12 },
+  header: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 12, paddingBottom: 8 },
+  headerBtn: { width: 42, height: 42, borderRadius: 21, alignItems: 'center', justifyContent: 'center' },
+  headerTitle: { flex: 1, textAlign: 'center', fontSize: 16.5, lineHeight: 22, fontFamily: fonts.sansSemi, letterSpacing: -0.1 },
+  // inverted liste: Android scale:-1 ve iOS scaleY:-1 nedeniyle justifyContent:'flex-end' kisa sohbeti ustten baslatir.
+  list: { ...(Platform.OS === 'web' ? { width: '100%', maxWidth: 768, alignSelf: 'center' } : null), flexGrow: 1, justifyContent: 'flex-end', paddingHorizontal: 20, paddingTop: 10, paddingBottom: 18 },
   /** Tarayıcıda geniş ekranda satırlar uzamasın */
   kolon: Platform.OS === 'web' ? { width: '100%', maxWidth: 768, alignSelf: 'center' } : {},
-  webBas: { flex: 1, justifyContent: 'center', flexDirection: 'row', flexWrap: 'wrap', alignContent: 'flex-end', alignItems: 'center', gap: 14, paddingBottom: 26 },
-  empty: { ...(Platform.OS === 'web' ? { width: '100%', maxWidth: 768, alignSelf: 'center' } : null), flex: 1, justifyContent: 'center', alignItems: 'center', paddingHorizontal: 22, gap: 16 },
-  emptyKb: { justifyContent: 'flex-end', paddingBottom: 18, gap: 12 },
-  hello: { fontSize: 30, lineHeight: 38, textAlign: 'center', fontFamily: fonts.serif, letterSpacing: -0.3 },
+  webBas: { justifyContent: 'center', flexDirection: 'row', flexWrap: 'wrap', alignContent: 'flex-end', gap: 14, paddingBottom: 26 },
+  empty: { ...(Platform.OS === 'web' ? { width: '100%', maxWidth: 768, alignSelf: 'center' } : null), flexGrow: 1, justifyContent: 'center', alignItems: 'center', paddingHorizontal: 24, paddingVertical: 16, gap: 16 },
+  emptyKb: { paddingVertical: 12, gap: 12 },
+  hello: { fontSize: 29, lineHeight: 37, textAlign: 'center', fontFamily: fonts.serif, letterSpacing: -0.3 },
   suggestions: { alignSelf: 'stretch', gap: 8, marginTop: 14 },
   suggestion: {
     flexDirection: 'row',
@@ -832,6 +931,6 @@ const styles = StyleSheet.create({
     paddingVertical: 13,
   },
   suggestionText: { flex: 1, fontSize: 15, fontFamily: fonts.sans },
-  disclaimer: { fontSize: 11, textAlign: 'center', fontFamily: fonts.sans, marginBottom: 2 },
+  disclaimer: { fontSize: 11.5, lineHeight: 16, letterSpacing: 0.1, textAlign: 'center', fontFamily: fonts.sans, marginBottom: 4 },
   toast: { alignSelf: 'center', borderRadius: 999, paddingHorizontal: 16, paddingVertical: 10, marginBottom: 8 },
 });

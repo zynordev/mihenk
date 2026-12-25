@@ -1,8 +1,8 @@
 import { useMemo, useState } from 'react';
 import { FlatList, Platform, Linking, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
-import Animated, { FadeIn, LinearTransition } from 'react-native-reanimated';
+import Animated, { LinearTransition } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Ionicons } from '@expo/vector-icons';
+import { Feather, Ionicons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
 import * as WebBrowser from 'expo-web-browser';
 import Constants from 'expo-constants';
@@ -14,10 +14,12 @@ import { getDeviceId } from '../db';
 import { onayla } from '../sor';
 import * as Clipboard from 'expo-clipboard';
 import type { Conversation } from '../db';
-import { ease, fonts, useTheme, type ThemePref } from '../theme';
+import { easeOut, fonts, useTheme, type ThemePref } from '../theme';
 import { LINKS } from '../config';
+import { PressableScale } from './Motion';
 
 const tap = () => Haptics.selectionAsync().catch(() => {});
+const ROW_LAYOUT = LinearTransition.duration(200).easing(easeOut);
 
 export function ModelSheet(props: {
   visible: boolean;
@@ -34,6 +36,7 @@ export function ModelSheet(props: {
   const model = getModel(props.current);
   return (
     <Sheet visible={props.visible} title="Model" onClose={props.onClose} inline={props.inline}>
+      <View style={{ paddingHorizontal: 14 }}>
       <View style={[styles.group, { backgroundColor: t.surface, borderColor: t.border }]}>
         {MODELS.map((m, i) => {
           const active = m.id === props.current;
@@ -95,6 +98,7 @@ export function ModelSheet(props: {
           ) : null}
         </View>
       ) : null}
+      </View>
     </Sheet>
   );
 }
@@ -195,14 +199,11 @@ export function DrawerContent(props: {
         ListEmptyComponent={
           <Text style={[styles.empty, { color: t.muted }]}>{q ? 'Eşleşen sohbet yok.' : 'Henüz sohbet yok. İlk sorunuzu sorun!'}</Text>
         }
-        renderItem={({ item, index }) =>
+        renderItem={({ item }) =>
           item.type === 'h' ? (
             <Text style={[styles.groupLabel, { color: t.faint }]}>{item.label}</Text>
           ) : (
-            <Animated.View
-              entering={FadeIn.duration(180).delay(Math.min(index, 12) * 18)}
-              layout={LinearTransition.duration(200).easing(ease)}
-            >
+            <Animated.View layout={ROW_LAYOUT}>
               <Pressable
                 onPress={() => props.onOpen(item.c)}
                 onLongPress={() => confirmDelete(item.c)}
@@ -222,9 +223,9 @@ export function DrawerContent(props: {
       />
 
       <View style={styles.drawerFoot}>
-        <Pressable onPress={props.onSettings} style={[styles.avatar, { backgroundColor: t.surface2 }]} accessibilityLabel="Ayarlar">
+        <PressableScale onPress={props.onSettings} hitSlop={4} activeScale={0.95} style={[styles.avatar, { backgroundColor: t.surface2 }]} accessibilityLabel="Ayarlar">
           <Ionicons name="settings-outline" size={20} color={t.text} />
-        </Pressable>
+        </PressableScale>
         <View style={[styles.search, { backgroundColor: t.surface2 }]}>
           <Ionicons name="search" size={16} color={t.faint} />
           <TextInput
@@ -236,16 +237,18 @@ export function DrawerContent(props: {
             style={[styles.searchInput, { color: t.text }]}
           />
         </View>
-        <Pressable
+        <PressableScale
           onPress={() => {
             tap();
             props.onNew();
           }}
+          hitSlop={4}
+          activeScale={0.95}
           style={({ pressed }) => [styles.avatar, { backgroundColor: pressed ? t.accentPressed : t.accent }]}
           accessibilityLabel="Yeni sohbet"
         >
-          <Ionicons name="create-outline" size={20} color={t.accentText} />
-        </Pressable>
+          <Feather name="edit" size={18} color={t.accentText} />
+        </PressableScale>
       </View>
     </View>
   );
@@ -302,7 +305,7 @@ export function SettingsSheet(props: {
   );
   return (
     <Sheet visible={props.visible} title="Ayarlar" onClose={props.onClose}>
-      <ScrollView>
+      <ScrollView contentContainerStyle={{ paddingHorizontal: 14, paddingBottom: 8 }}>
         <Text style={[styles.section, { color: t.faint }]}>Görünüm</Text>
         <View style={[styles.segment, { backgroundColor: t.surface2 }]}>
           {(['system', 'light', 'dark'] as ThemePref[]).map((p) => {
@@ -328,7 +331,7 @@ export function SettingsSheet(props: {
           <>
             <Text style={[styles.section, { color: t.faint }]}>Bugünkü kullanım</Text>
             <View style={[styles.group, { backgroundColor: t.surface, borderColor: t.border, padding: 14 }]}>
-              <Text style={[styles.rowLabel, { color: t.text }]}>
+              <Text style={[styles.rowLabel, { color: t.text, fontVariant: ['tabular-nums'] }]}>
                 Magibu Melez · kalan hak %{props.quota > 0 ? Math.max(1, Math.round(props.quota * 100)) : 0}
               </Text>
               <View style={[styles.bar, { backgroundColor: t.surface2 }]}>

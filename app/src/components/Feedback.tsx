@@ -1,14 +1,17 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Pressable, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
-import Animated, { FadeIn, FadeOut, LinearTransition } from 'react-native-reanimated';
+import Animated, { LinearTransition, useAnimatedStyle } from 'react-native-reanimated';
 import { Ionicons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
 import * as db from '../db';
 import { sendFeedback } from '../api';
-import { ease, fonts, useTheme } from '../theme';
+import { easeOut, fonts, useTheme } from '../theme';
+import { PressableScale, usePresence } from './Motion';
+
+const CARD_LAYOUT = LinearTransition.duration(200).easing(easeOut);
 
 export type FeedbackInfo = {
-  /** Bu cevap için "Beğendiniz mi?" kartını göster (sohbetin ilk cevabı) */
+  /** Bu cevap için "Beğendiniz mi?" kartını göster (eşik karşılandığında tek yanıtta) */
   ask: boolean;
   model: string;
   prompt: string;
@@ -17,6 +20,7 @@ export type FeedbackInfo = {
 const REASONS = ['Yanlış bilgi', 'Türkçesi bozuk', 'Soruyu anlamadı', 'Çok uzun', 'Çok kısa'];
 
 type Stage = 'idle' | 'form' | 'thanks' | 'sent' | 'dismissed';
+type CardKind = 'ask' | 'form' | 'thanks';
 
 /**
  * Cevap altındaki eylem satırı (Kopyala / Yeniden + 👍👎) ve değerlendirme formu.
@@ -28,12 +32,15 @@ export function Feedback({
   response,
   info,
   left,
+  onInteracted,
   children,
 }: {
   messageId: string;
   response: string;
   info: FeedbackInfo;
   left: ReactNode;
+  /** Kullanıcı puan verdiğinde veya kartı kapattığında (sohbet içi bastırma için) */
+  onInteracted?: () => void;
   /** Eylem satırı ile değerlendirme kartı arasında gösterilir (karşılaştırma) */
   children?: ReactNode;
 }) {
@@ -43,21 +50,29 @@ export function Feedback({
   const [reasons, setReasons] = useState<string[]>([]);
   const [comment, setComment] = useState('');
   const [share, setShare] = useState(false);
+  const thanksTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const fid = `fb-${messageId}`;
 
   useEffect(() => {
+    let active = true;
     db.getSetting(`rating:${messageId}`).then((v) => {
+      if (!active) return;
       if (v === '1' || v === '-1') {
         setRating(Number(v) as 1 | -1);
         setStage('sent');
       } else if (v === 'x') setStage('dismissed');
     });
+    return () => {
+      active = false;
+      if (thanksTimerRef.current) clearTimeout(thanksTimerRef.current);
+    };
   }, [messageId]);
 
   const rate = (r: 1 | -1) => {
     Haptics.selectionAsync().catch(() => {});
     setRating(r);
     setStage('form');
+    onInteracted?.();
     db.setSetting(`rating:${messageId}`, String(r));
     sendFeedback({ fid, model: info.model, rating: r });
   };
@@ -65,29 +80,60 @@ export function Feedback({
   const submit = () => {
     if (!rating) return;
     Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
-    const text = [reasons.join(', '), comment.trim()].filter(Boolean).join(' — ');
+    const text = [reasons.join(', '), comment.trim()].filter(Boolean).join(' - ');
     sendFeedback({ fid, model: info.model, rating, comment: text || undefined, share, prompt: share ? info.prompt : undefined, response: share ? response : undefined });
     setStage('thanks');
-    setTimeout(() => setStage((s) => (s === 'thanks' ? 'sent' : s)), 2500);
+    if (thanksTimerRef.current) clearTimeout(thanksTimerRef.current);
+    thanksTimerRef.current = setTimeout(() => setStage((s) => (s === 'thanks' ? 'sent' : s)), 2500);
   };
 
   const dismiss = () => {
     setStage('dismissed');
+    onInteracted?.();
     db.setSetting(`rating:${messageId}`, 'x');
   };
+
+  const wantCard: CardKind | null =
+    info.ask && stage === 'idle' && rating == null
+      ? 'ask'
+      : stage === 'form' && rating != null
+        ? 'form'
+        : stage === 'thanks'
+          ? 'thanks'
+          : null;
+  const lastCardRef = useRef<CardKind | null>(wantCard);
+  if (wantCard) lastCardRef.current = wantCard;
+  const { mounted: cardMounted, progress: cardProgress } = usePresence(wantCard !== null, {
+    enterDuration: wantCard === 'ask' ? 240 : 200,
+    exitDuration: wantCard === 'ask' ? 180 : 155,
+    enterDelay: wantCard === 'ask' ? 280 : 0,
+  });
+  const cardStyle = useAnimatedStyle(() => ({
+    opacity: cardProgress.get(),
+    transform: [{ translateY: (1 - cardProgress.get()) * -6 }, { scale: 0.97 + cardProgress.get() * 0.03 }],
+  }));
+  const shownCard = wantCard ?? lastCardRef.current;
 
   const Thumb = ({ r }: { r: 1 | -1 }) => {
     const on = rating === r;
     const icon = r === 1 ? (on ? 'thumbs-up' : 'thumbs-up-outline') : on ? 'thumbs-down' : 'thumbs-down-outline';
     return (
-      <Pressable onPress={() => rate(r)} hitSlop={8} accessibilityLabel={r === 1 ? 'Beğendim' : 'Beğenmedim'} accessibilityState={{ selected: on }}>
-        <Ionicons name={icon} size={16} color={on ? t.accent : t.muted} />
-      </Pressable>
+      <PressableScale
+        onPress={() => rate(r)}
+        hitSlop={8}
+        activeScale={0.94}
+        style={({ pressed }) => [styles.iconBtn, pressed && { backgroundColor: t.hover }]}
+        accessibilityRole="button"
+        accessibilityLabel={r === 1 ? 'Beğendim' : 'Beğenmedim'}
+        accessibilityState={{ selected: on }}
+      >
+        <Ionicons name={icon} size={18} color={on ? t.accent : t.muted} />
+      </PressableScale>
     );
   };
 
   return (
-    <Animated.View layout={LinearTransition.duration(200).easing(ease)}>
+    <Animated.View layout={CARD_LAYOUT}>
       <View style={styles.row}>
         {left}
         <View style={{ flex: 1 }} />
@@ -96,37 +142,52 @@ export function Feedback({
       </View>
       {children}
 
-      {info.ask && stage === 'idle' && rating == null ? (
-        <Animated.View entering={FadeIn.duration(260).delay(400)} exiting={FadeOut.duration(150)} style={[styles.card, { backgroundColor: t.surface, borderColor: t.border }]}>
+      {cardMounted && shownCard === 'ask' ? (
+        <Animated.View pointerEvents={wantCard === 'ask' ? 'auto' : 'none'} style={[styles.card, { backgroundColor: t.surface, borderColor: t.border }, cardStyle]}>
           <View style={styles.askRow}>
             <Text style={[styles.askText, { color: t.text }]}>Bu cevabı beğendiniz mi?</Text>
-            <Pressable onPress={dismiss} hitSlop={10} accessibilityLabel="Şimdi değil">
+            <PressableScale
+              onPress={dismiss}
+              hitSlop={10}
+              activeScale={0.94}
+              style={({ pressed }) => [styles.closeBtn, pressed && { backgroundColor: t.hover }]}
+              accessibilityRole="button"
+              accessibilityLabel="Şimdi değil"
+            >
               <Ionicons name="close" size={18} color={t.faint} />
-            </Pressable>
+            </PressableScale>
           </View>
           <Text style={[styles.hint, { color: t.muted }]}>Değerlendirmeniz modelleri geliştirmemize yardımcı olur.</Text>
           <View style={styles.bigRow}>
             {([1, -1] as const).map((r) => (
-              <Pressable
+              <PressableScale
                 key={r}
+                scaleStyle={{ flex: 1 }}
                 onPress={() => rate(r)}
                 style={({ pressed }) => [styles.big, { borderColor: t.border, backgroundColor: pressed ? t.hover : t.surface2 }]}
               >
                 <Ionicons name={r === 1 ? 'thumbs-up-outline' : 'thumbs-down-outline'} size={18} color={t.text} />
                 <Text style={[styles.bigText, { color: t.text }]}>{r === 1 ? 'Evet' : 'Hayır'}</Text>
-              </Pressable>
+              </PressableScale>
             ))}
           </View>
         </Animated.View>
       ) : null}
 
-      {stage === 'form' && rating != null ? (
-        <Animated.View entering={FadeIn.duration(220)} exiting={FadeOut.duration(150)} style={[styles.card, { backgroundColor: t.surface, borderColor: t.border }]}>
+      {cardMounted && shownCard === 'form' && rating != null ? (
+        <Animated.View pointerEvents={wantCard === 'form' ? 'auto' : 'none'} style={[styles.card, { backgroundColor: t.surface, borderColor: t.border }, cardStyle]}>
           <View style={styles.askRow}>
             <Text style={[styles.askText, { color: t.text }]}>{rating === 1 ? 'Teşekkürler! Eklemek istediğiniz var mı?' : 'Neyi beğenmediniz?'}</Text>
-            <Pressable onPress={() => setStage('sent')} hitSlop={10} accessibilityLabel="Kapat">
+            <PressableScale
+              onPress={() => setStage('sent')}
+              hitSlop={10}
+              activeScale={0.94}
+              style={({ pressed }) => [styles.closeBtn, pressed && { backgroundColor: t.hover }]}
+              accessibilityRole="button"
+              accessibilityLabel="Kapat"
+            >
               <Ionicons name="close" size={18} color={t.faint} />
-            </Pressable>
+            </PressableScale>
           </View>
           {rating === -1 ? (
             <View style={styles.chips}>
@@ -163,14 +224,18 @@ export function Feedback({
             </View>
             <Switch value={share} onValueChange={setShare} trackColor={{ true: t.accent, false: t.surface2 }} thumbColor="#fff" />
           </Pressable>
-          <Pressable onPress={submit} style={({ pressed }) => [styles.send, { backgroundColor: pressed ? t.accentPressed : t.accent }]}>
+          <PressableScale
+            scaleStyle={{ alignSelf: 'flex-end' }}
+            onPress={submit}
+            style={({ pressed }) => [styles.send, { backgroundColor: pressed ? t.accentPressed : t.accent }]}
+          >
             <Text style={[styles.sendText, { color: t.accentText }]}>Gönder</Text>
-          </Pressable>
+          </PressableScale>
         </Animated.View>
       ) : null}
 
-      {stage === 'thanks' ? (
-        <Animated.View entering={FadeIn.duration(200)} exiting={FadeOut.duration(250)} style={styles.thanks}>
+      {cardMounted && shownCard === 'thanks' ? (
+        <Animated.View pointerEvents="none" style={[styles.thanks, cardStyle]}>
           <Ionicons name="checkmark-circle" size={17} color={t.accent} />
           <Text style={[styles.hint, { color: t.muted, marginTop: 0 }]}>Teşekkürler, değerlendirmeniz iletildi.</Text>
         </Animated.View>
@@ -181,13 +246,15 @@ export function Feedback({
 
 const styles = StyleSheet.create({
   thanks: { flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 10 },
-  row: { flexDirection: 'row', alignItems: 'center', gap: 18, marginTop: 2 },
+  row: { flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: 4, marginHorizontal: -7 },
+  iconBtn: { width: 32, height: 32, borderRadius: 16, alignItems: 'center', justifyContent: 'center' },
+  closeBtn: { width: 28, height: 28, borderRadius: 14, alignItems: 'center', justifyContent: 'center' },
   card: { borderWidth: StyleSheet.hairlineWidth, borderRadius: 18, padding: 14, marginTop: 12, gap: 10 },
   askRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
   askText: { flex: 1, fontSize: 15.5, fontFamily: fonts.sansSemi },
   hint: { fontSize: 13, fontFamily: fonts.sans, lineHeight: 18, marginTop: -6 },
   bigRow: { flexDirection: 'row', gap: 10 },
-  big: { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, paddingVertical: 11, borderRadius: 999, borderWidth: StyleSheet.hairlineWidth },
+  big: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, paddingVertical: 11, borderRadius: 999, borderWidth: StyleSheet.hairlineWidth },
   bigText: { fontSize: 15, fontFamily: fonts.sansMedium },
   chips: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   chip: { borderWidth: 1, borderRadius: 999, paddingHorizontal: 12, paddingVertical: 6 },
@@ -195,6 +262,6 @@ const styles = StyleSheet.create({
   input: { borderWidth: StyleSheet.hairlineWidth, borderRadius: 12, paddingHorizontal: 12, paddingVertical: 9, minHeight: 44, maxHeight: 110, fontSize: 15, fontFamily: fonts.sans, textAlignVertical: 'top' },
   shareRow: { flexDirection: 'row', alignItems: 'center', gap: 12 },
   shareText: { fontSize: 15, fontFamily: fonts.sansMedium },
-  send: { alignSelf: 'flex-end', paddingHorizontal: 22, paddingVertical: 10, borderRadius: 999 },
+  send: { paddingHorizontal: 22, paddingVertical: 10, borderRadius: 999 },
   sendText: { fontSize: 15, fontFamily: fonts.sansSemi },
 });
