@@ -11,3 +11,12 @@ gateway.env
 .env*
 .claude/
 .DS_Store
+*.p8
+*.aab
+*.apk
+*.onnx
+*.pt
+venv/
+__pycache__/
+dist-*/
+models/
