@@ -71,5 +71,5 @@ jobs:
         with:
           node-version: 22
       - run: for f in llm/*.mjs; do node --check "$f"; done
-      - run: if ls llm/*.test.mjs >/dev/null 2>&1; then node --test llm/; fi
+      - run: if ls llm/*.test.mjs >/dev/null 2>&1; then node --test llm/*.test.mjs; fi
       - run: python3 -m py_compile atolye/*.py ses/*.py

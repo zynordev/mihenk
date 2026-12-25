@@ -73,6 +73,7 @@ export function VoiceMode({ visible, modelName, onClose, ask, stopAnswer }: Prop
   const [heard, setHeard] = useState('');
   const [reply, setReply] = useState('');
   const [error, setError] = useState<string | null>(null);
+  const [spoke, setSpoke] = useState(false);
 
   const level = useSharedValue(0);
   const phaseRef = useRef<Phase>('starting');
@@ -120,6 +121,7 @@ export function VoiceMode({ visible, modelName, onClose, ask, stopAnswer }: Prop
   const startListening = useCallback(async () => {
     const my = ++session.current;
     setHeard('');
+    setSpoke(false);
     finalSent.current = false;
     vad.current = { started: Date.now(), spokeAt: 0, lastLoud: 0 };
     if (native.current) {
@@ -188,14 +190,20 @@ export function VoiceMode({ visible, modelName, onClose, ask, stopAnswer }: Prop
     if (playing.current) return;
     const item = audioQ.current.shift();
     if (!item) {
-      if (answerDone.current && !synthBusy.current && textQ.current.length === 0 && phaseRef.current === 'speaking') {
+      if (answerDone.current && !synthBusy.current && textQ.current.length === 0 && (phaseRef.current === 'speaking' || phaseRef.current === 'thinking')) {
         finishTurn();
       }
       return;
     }
     if (!item.uri) {
       // Seslendirilemeyen parça: metni hemen gösterip sıradakine geçeriz
-      reveal(item.text, 0);
+      if (phaseRef.current !== 'speaking') go('speaking');
+      if (revealTimer.current) {
+        clearInterval(revealTimer.current);
+        revealTimer.current = null;
+      }
+      spoken.current = spoken.current ? `${spoken.current} ${item.text}` : item.text;
+      setReply(spoken.current);
       playNext();
       return;
     }
@@ -319,7 +327,10 @@ export function VoiceMode({ visible, modelName, onClose, ask, stopAnswer }: Prop
     if (!native.current || phaseRef.current !== 'listening' || finalSent.current) return;
     const text = e.results[0]?.transcript ?? '';
     if (text) {
-      if (!vad.current.spokeAt) vad.current.spokeAt = Date.now();
+      if (!vad.current.spokeAt) {
+        vad.current.spokeAt = Date.now();
+        setSpoke(true);
+      }
       setHeard(text);
     }
     if (e.isFinal) finishNative(text);
@@ -371,7 +382,10 @@ export function VoiceMode({ visible, modelName, onClose, ask, stopAnswer }: Prop
     if (db > -120) noiseFloor.current = noiseFloor.current == null ? db : Math.min(db, noiseFloor.current + 0.15);
     const threshold = Math.max(SPEECH_DB_MIN, Math.min(SPEECH_DB_MAX, (noiseFloor.current ?? -60) + 12));
     if (db > threshold) {
-      if (!v.spokeAt) v.spokeAt = now;
+      if (!v.spokeAt) {
+        v.spokeAt = now;
+        setSpoke(true);
+      }
       v.lastLoud = now;
     }
     const tooLong = now - v.started > MAX_LISTEN_MS;
@@ -469,7 +483,7 @@ export function VoiceMode({ visible, modelName, onClose, ask, stopAnswer }: Prop
 
   const hint =
     phase === 'listening'
-      ? vad.current.spokeAt
+      ? spoke
         ? 'Bitirdiğinizde biraz susun ya da taşa dokunun'
         : 'Konuşmaya başlayın'
       : phase === 'speaking' || phase === 'thinking'

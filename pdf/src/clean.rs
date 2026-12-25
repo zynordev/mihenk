@@ -122,6 +122,11 @@ pub fn repeat_key(s: &str) -> String {
         .collect()
 }
 
+/// Key used to spot verbatim duplicate body paragraphs across pages (digits are preserved).
+pub fn exact_key(s: &str) -> String {
+    fold(s).chars().filter(|c| !c.is_whitespace()).collect()
+}
+
 /// "3", "- 3 -", "3/12", "Sayfa 3 / 12", "Page 3 of 12", "iii" ...
 pub fn is_page_number(s: &str) -> bool {
     let f = fold(s.trim());

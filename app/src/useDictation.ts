@@ -58,6 +58,7 @@ export function useDictation(opts: {
     base.current = o.current.getText();
     if (native.current) {
       try {
+        mine.current = true;
         ExpoSpeechRecognitionModule.start({
           lang: 'tr-TR',
           interimResults: true,
@@ -68,6 +69,7 @@ export function useDictation(opts: {
         set('listening');
         return;
       } catch {
+        mine.current = false;
         native.current = false;
       }
     }
@@ -99,6 +101,7 @@ export function useDictation(opts: {
   /** Gönderirken: dinlemeyi sonucu beklemeden keser. */
   const cancel = useCallback(() => {
     if (stateRef.current === 'idle') return;
+    mine.current = false;
     if (native.current) ExpoSpeechRecognitionModule.abort();
     else recorder.stop().catch(() => {});
     set('idle');
@@ -109,9 +112,6 @@ export function useDictation(opts: {
 
   // Olaylar sesli sohbet ekranıyla ortaktır; yalnızca biz dinlerken işleriz.
   const mine = useRef(false);
-  useEffect(() => {
-    if (state === 'listening' && native.current) mine.current = true;
-  }, [state]);
 
   useSpeechRecognitionEvent('result', (e) => {
     if (!mine.current) return;

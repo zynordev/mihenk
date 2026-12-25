@@ -45,7 +45,7 @@ type Props = {
   message: Message;
   streaming?: boolean;
   status?: string | null;
-  onRetry?: () => void;
+  onRetry?: (messageId: string) => void;
   /** Yalnız tamamlanmış asistan cevaplarında: değerlendirme */
   feedback?: FeedbackInfo;
   /** Verilirse cevabın altında "… ile karşılaştır" düğmesi çıkar */
@@ -95,7 +95,7 @@ function MessageBubbleImpl({ message, streaming, status, onRetry, feedback, onCo
         </Pressable>
       ) : null}
       {onRetry ? (
-        <Pressable onPress={onRetry} hitSlop={8} style={styles.inline} accessibilityLabel="Yeniden oluştur">
+        <Pressable onPress={() => onRetry(message.id)} hitSlop={8} style={styles.inline} accessibilityLabel="Yeniden oluştur">
           <Ionicons name="refresh" size={16} color={t.muted} />
           {WEB ? null : <Text style={[styles.small, { color: t.muted }]}>Yeniden</Text>}
         </Pressable>
@@ -190,7 +190,7 @@ function MessageBubbleImpl({ message, streaming, status, onRetry, feedback, onCo
         <View style={[styles.errorBox, { borderColor: t.danger }]}>
           <Text style={{ color: t.danger, flex: 1 }}>{message.error}</Text>
           {onRetry ? (
-            <Pressable onPress={onRetry} hitSlop={8} accessibilityLabel="Tekrar dene">
+            <Pressable onPress={() => onRetry(message.id)} hitSlop={8} accessibilityLabel="Tekrar dene">
               <Ionicons name="refresh" size={20} color={t.danger} />
             </Pressable>
           ) : null}
