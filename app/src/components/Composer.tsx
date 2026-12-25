@@ -20,6 +20,7 @@ import { ease, fonts, useTheme } from '../theme';
 import { PlusMenu, type PlusItem } from './PlusMenu';
 import { useOverlay } from './Overlay';
 import { useDictation } from '../useDictation';
+import { useYapistir } from '../yapistir';
 import type { DocRef } from '../api';
 
 export type Attachment = { uri: string; dataUrl: string };
@@ -41,6 +42,8 @@ type Props = {
   /** PDF yüklenirken 0–1 arası ilerleme; yükleme yoksa null */
   docProgress: number | null;
   onPickPdf: () => void;
+  /** Tarayıcıda yapıştırılan ya da bırakılan belge */
+  onDropFile: (f: File) => void;
   onClearDoc: () => void;
   onStop: () => void;
   onError: (msg: string) => void;
@@ -63,7 +66,7 @@ const layout = WEB ? undefined : LinearTransition.duration(220).easing(ease);
 
 export const Composer = forwardRef<ComposerHandle, Props>(function Composer(p, ref) {
   const t = useTheme();
-  const { height: winH } = useWindowDimensions();
+  const { height: winH, width: winW } = useWindowDimensions();
   const inputRef = useRef<ComponentRef<typeof TextInput>>(null);
   const plusRef = useRef<ComponentRef<typeof View>>(null);
   const [text, setText] = useState('');
@@ -102,7 +105,14 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(p, r
     e.style.overflowY = h > enCok ? 'auto' : 'hidden';
   }, [text, winH]);
   useEffect(() => {
-    if (WEB && matchMedia('(pointer: fine)').matches) inputRef.current?.focus();
+    if (!WEB) return;
+    // Rehber sayfalarındaki örnekler kutuyu doldurur, göndermeyi kullanıcı yapar
+    const soru = new URLSearchParams(location.search).get('soru');
+    if (soru) {
+      setText(soru.slice(0, 1000));
+      history.replaceState(null, '', location.pathname);
+    }
+    if (soru || matchMedia('(pointer: fine)').matches) inputRef.current?.focus();
   }, []);
 
   const textRef = useRef(text);
@@ -113,7 +123,7 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(p, r
   const uploading = p.docProgress != null;
   const doc = p.model.supportsImage ? p.doc : null;
   const expanded = Platform.OS === 'web' || (focused || text.length > 0 || !!image || dictating || !!doc || uploading); // web: kutu küçülüp büyürse liste kayar, ilk tıklama boşa gider
-  const canSend = !p.busy && !uploading && (text.trim().length > 0 || !!doc) && p.model.available;
+  const canSend = !p.busy && !uploading && (text.trim().length > 0 || !!doc || !!image) && p.model.available;
   const tap = () => Haptics.selectionAsync().catch(() => {});
 
   const send = () => {
@@ -124,6 +134,16 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(p, r
     setText('');
     setImage(null);
   };
+
+  const birakiliyor = useYapistir({
+    acik: p.model.supportsImage,
+    gorsel: (a) => {
+      setImage(a);
+      inputRef.current?.focus();
+    },
+    dosya: p.onDropFile,
+    hata: p.onError,
+  });
 
   const overlay = useOverlay();
 
@@ -223,13 +243,13 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(p, r
       disabled: !m.available,
     });
   }
-  modelItems.push(...toggles);
+  if (!WEB) modelItems.push(...toggles); // web'de + menüsünde ve kutunun üstünde
 
   // Menü, ekran içi katmanda gösterilir (Modal klavyeyi kapatırdı)
   useEffect(() => {
     overlay.show(
       menu ? (
-        <PlusMenu visible anchor={menu} items={menu.kind === 'plus' ? items : modelItems} onPick={pick} onClose={() => setMenu(null)} />
+        <PlusMenu visible anchor={menu} items={menu.kind === 'plus' ? (WEB ? [...items, ...toggles] : items) : modelItems} onPick={pick} onClose={() => setMenu(null)} />
       ) : null,
     );
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -298,7 +318,9 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(p, r
       </Pressable>
     );
 
-  const placeholder = !p.model.available
+  const placeholder = birakiliyor
+    ? 'Buraya bırakın…'
+    : !p.model.available
     ? `${p.model.name} şu an kullanılamıyor`
     : dict.state === 'listening'
       ? 'Dinliyorum…'
@@ -337,7 +359,7 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(p, r
     />
   );
 
-  const activeTools = [p.webSearch && p.model.supportsWebSearch && 'Web', p.thinking && p.model.supportsThinking && 'Düşünme'].filter(
+  const activeTools = [!WEB && p.webSearch && p.model.supportsWebSearch && 'Web', p.thinking && p.model.supportsThinking && 'Düşünme'].filter(
     Boolean,
   );
 
@@ -347,7 +369,7 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(p, r
         layout={layout}
         style={[
           styles.wrap,
-          { borderColor: WEB && focused ? t.faint : t.border, backgroundColor: t.surface, shadowColor: t.shadow },
+          { borderColor: birakiliyor ? t.accent : WEB && focused ? t.faint : t.border, backgroundColor: t.surface, shadowColor: t.shadow },
           expanded ? styles.wrapExpanded : styles.wrapCollapsed,
           WEB && styles.webKutu,
         ]}
@@ -413,6 +435,18 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(p, r
               </Text>
               <Ionicons name="chevron-down" size={14} color={t.muted} />
             </Pressable>
+            {WEB && p.model.supportsWebSearch ? (
+              <Pressable
+                onPress={() => pick('web')}
+                style={(s) => [styles.modelChip, { backgroundColor: p.webSearch ? t.accentSoft : (s as { hovered?: boolean }).hovered ? t.hover : 'transparent' }]}
+                accessibilityRole="switch"
+                accessibilityState={{ checked: p.webSearch }}
+                accessibilityLabel="Web araması"
+              >
+                <Ionicons name="globe-outline" size={16} color={p.webSearch ? t.accent : t.muted} />
+                {winW >= 520 ? <Text style={[styles.modelChipText, { color: p.webSearch ? t.accent : t.muted }]}>Web</Text> : null}
+              </Pressable>
+            ) : null}
             <View style={{ flex: 1 }} />
             {text.length > p.maxChars * 0.8 ? (
               <Text style={{ color: t.muted, fontSize: 12, fontFamily: fonts.mono }}>

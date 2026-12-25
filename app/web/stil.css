@@ -32,3 +32,6 @@ body{overflow:hidden}#root{display:flex;height:100%;flex:1}
 @keyframes mh-bel{from{opacity:0}}@keyframes mh-buyu{from{opacity:0;transform:translateY(10px) scale(.97)}}@keyframes mh-kay{from{opacity:.4;transform:translateX(60px)}}@keyframes mh-yuk{from{opacity:0;transform:translateY(14px)}}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:.01ms!important;transition-duration:.01ms!important}}
 .mh-ic{color:inherit;text-underline-offset:2px}.mh-ic:hover{color:#e30613}
+.mh-ilk{margin:auto;padding:24px;text-align:center;font-family:Barlow_400Regular,system-ui,sans-serif;color:#111214;max-width:620px}.mh-ilk img{display:block;margin:0 auto 18px}.mh-ilk h1{font:500 30px/1.2 Newsreader_500Medium,Georgia,serif;margin:0 0 10px}.mh-ilk p{color:#5f5e5a;font-size:16px;line-height:1.5;margin:0 0 18px}.mh-ilk nav{display:flex;flex-wrap:wrap;justify-content:center;gap:6px 18px;font-size:14px}.mh-ilk a{color:#5f5e5a}
+body{background:#F4F3F0}@media(prefers-color-scheme:dark){body{background:#0C0D0F}.mh-ilk{color:#F4F3F0}.mh-ilk p,.mh-ilk a{color:#a5a39d}}
+.mh-rehber{display:flex;flex-wrap:wrap;justify-content:center;gap:4px 16px;padding:14px 0 8px;font:12.5px Barlow_400Regular,sans-serif}.mh-rehber a{color:inherit;text-decoration:none}.mh-rehber a:hover{color:#e30613}

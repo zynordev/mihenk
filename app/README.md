@@ -16,6 +16,8 @@ scripts/web.sh                                      # tarayıcı sürümü: dist
 ```
 
 - `*.web.ts(x)` dosyaları tarayıcıya özeldir; web sürümü sunucuyla aynı adresten (`/api`, `/llm`, `/ses`) konuşur ([örnek ayar](../docs/Caddyfile.ornek)).
+- `src/cizim.ts`: modelin verdiği problem bilgisinden ölçülü şekil çizer; koordinatları model değil kod hesaplar. `src/components/Grafik.tsx` grafikleri çizer.
+- `web/cizim`: hazır nesne çizimleri, Twemoji (CC BY 4.0).
 - `modules/arka-plan`: uygulamadan çıkınca yanıtı sürdüren ve bitince yerel bildirim gösteren modül.
 - `KOD=<sürüm kodu> scripts/play-aab.sh`: Google Play paketi. Kendini güncelleme ve ön plan hizmeti içermez; önce `prebuild` gerekir.
 

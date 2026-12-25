@@ -1,0 +1,75 @@
+name: Denetim
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_call:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: denetim-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  uygulama:
+    name: Uygulama (tip denetimi ve web derlemesi)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+      - run: npm ci
+      - run: npx tsc --noEmit
+      - run: scripts/web.sh dist-web
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mihenk-web
+          path: app/dist-web
+          include-hidden-files: true
+          retention-days: 7
+
+  pdf:
+    name: PDF servisi (Rust)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: pdf
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            pdf/target
+          key: rust-${{ runner.os }}-${{ hashFiles('pdf/Cargo.lock') }}
+      - run: cargo test --locked
+
+  servisler:
+    name: Diğer servisler (sözdizimi)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: for f in llm/*.mjs; do node --check "$f"; done
+      - run: if ls llm/*.test.mjs >/dev/null 2>&1; then node --test llm/; fi
+      - run: python3 -m py_compile atolye/*.py ses/*.py

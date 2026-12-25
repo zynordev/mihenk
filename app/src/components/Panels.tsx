@@ -355,6 +355,7 @@ export function SettingsSheet(props: {
           <Row icon="shield-checkmark-outline" label="Gizlilik ve KVKK" onPress={() => WebBrowser.openBrowserAsync(LINKS.privacy)} />
           <Row icon="document-text-outline" label="Kullanım koşulları" onPress={() => WebBrowser.openBrowserAsync(LINKS.terms)} />
           <Row icon="globe-outline" label="HK Yazılım" onPress={() => Linking.openURL(LINKS.site)} />
+          {Platform.OS === 'web' ? <Row icon="people-outline" label="BilgiCoderTeam" onPress={() => Linking.openURL('https://bilgicoderteam.tr')} /> : null}
           <Row icon={copied ? 'checkmark-circle-outline' : 'key-outline'} label={copied ? 'Destek kodu kopyalandı' : 'Destek kodunu kopyala'} onPress={copySupportCode} last />
         </View>
         <Text style={[styles.section, { color: t.faint }]}>Modeller ve lisanslar</Text>

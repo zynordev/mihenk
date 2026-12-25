@@ -5,6 +5,8 @@ import { fonts, useTheme } from '../theme';
 
 const L: { icon: keyof typeof Ionicons.glyphMap; ad: string; metin: string }[] = [
   { icon: 'document-text-outline', ad: 'PDF hazırla', metin: 'Şu konuda PDF hazırla: ' },
+  { icon: 'shapes-outline', ad: 'Soruyu çizerek çöz', metin: 'Şu soruyu şekil çizerek çöz: ' },
+  { icon: 'stats-chart-outline', ad: 'Grafiğini çiz', metin: 'Şunun grafiğini çiz: ' },
   { icon: 'create-outline', ad: 'Metin yaz', metin: 'Şunun için bir metin yaz: ' },
   { icon: 'school-outline', ad: 'Ders çalış', metin: 'Bana şu konuyu anlat, sonra 5 soru sor: ' },
   { icon: 'language-outline', ad: 'Düzelt', metin: 'Şu metnin yazım ve anlatımını düzelt:\n' },
@@ -29,6 +31,13 @@ export function WebOneriler({ onaylandi, disabled, onPick }: { onaylandi: boolea
         ))}
       </View>
       <View style={{ flex: 1 }} />
+      <nav className="mh-rehber" style={{ color: t.faint }} aria-label="Rehber">
+        <a href="/yapay-zeka-ile-pdf-hazirlama">PDF hazırlama</a>
+        <a href="/belge-ozetleme">Belge özetleme</a>
+        <a href="/sesli-yapay-zeka">Sesli sohbet</a>
+        <a href="/yapay-zeka-modelleri-karsilastirma">Modeller</a>
+        <a href="/sss">Sık sorulanlar</a>
+      </nav>
       <Text style={[st.not, { color: t.faint }]}>
         {onaylandi
           ? 'Yapay zekâ hata yapabilir. Önemli bilgileri doğrulayın.'

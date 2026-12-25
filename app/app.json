@@ -3,14 +3,14 @@
     "name": "Mihenk",
     "slug": "mihenk",
     "scheme": "mihenk",
-    "version": "1.8.0",
+    "version": "1.9.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "automatic",
     "ios": {
       "supportsTablet": false,
       "bundleIdentifier": "ai.hkyazilim.app",
-      "buildNumber": "2",
+      "buildNumber": "3",
       "infoPlist": {
         "ITSAppUsesNonExemptEncryption": false,
         "CFBundleDevelopmentRegion": "tr",
@@ -23,7 +23,7 @@
     },
     "android": {
       "package": "ai.hkyazilim.app",
-      "versionCode": 11,
+      "versionCode": 13,
       "adaptiveIcon": {
         "backgroundColor": "#111214",
         "foregroundImage": "./assets/android-icon-foreground.png",

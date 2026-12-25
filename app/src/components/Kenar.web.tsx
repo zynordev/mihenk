@@ -107,6 +107,11 @@ export function DrawerContent(p: {
           </View>
         </a>
         <Satir icon="settings-outline" label="Ayarlar" onPress={p.onSettings} />
+        <Text style={{ color: t.faint, fontSize: 12, fontFamily: fonts.sans, paddingHorizontal: 10, paddingTop: 8 }}>
+          <a className="mh-ic" href="https://hkyazilim.com.tr" target="_blank" rel="noopener">HK Yazılım</a>
+          {' ve '}
+          <a className="mh-ic" href="https://bilgicoderteam.tr" target="_blank" rel="noopener">BilgiCoderTeam</a>
+        </Text>
       </View>
     </View>
   );

@@ -14,9 +14,32 @@ import { CompareButton, ComparisonCard, ModelLabel } from './Compare';
 import { getModel, useModels, type ModelId } from '../models';
 import { PdfCard, usePdfViewer } from './PdfCard';
 import { splitPdf } from '../pdf';
+import { Grafik } from './Grafik';
+import { Cizim } from './Cizim';
+import { cizimMi } from '../cizim';
+import { matematik } from '../metin';
+import { Gorseller, gorselAyir } from './Gorseller';
 import { ease, fonts, useTheme } from '../theme';
 
 const WEB = Platform.OS === 'web';
+
+/** Metni ```grafik ve ```cizim bloklarından ayırır; akış sürerken kapanmamış blok da blok sayılır. */
+function parcala(s: string): { metin: string; grafik?: string; cizim?: string; kapali: boolean }[] {
+  const o: { metin: string; grafik?: string; cizim?: string; kapali: boolean }[] = [];
+  const re = /```(grafik|cizim)\s*\n([\s\S]*?)(```|$)/g;
+  let son = 0;
+  for (let m; (m = re.exec(s)); ) {
+    if (m.index > son) o.push({ metin: s.slice(son, m.index), kapali: true });
+    o.push({ metin: '', [m[1] === 'cizim' || cizimMi(m[2]) ? 'cizim' : 'grafik']: m[2].trim(), kapali: !!m[3] });
+    son = m.index + m[0].length;
+    if (!m[3]) break;
+  }
+  if (son < s.length) o.push({ metin: s.slice(son), kapali: true });
+  return o.filter((p) => p.grafik != null || p.cizim != null || p.metin.trim());
+}
+
+/** Çizim tanımı PDF'te ve kopyalanan metinde ham JSON olarak görünmesin */
+const cizimsiz = (s: string) => s.replace(/```cizim\s*\n[\s\S]*?(```|$)\s*/g, '');
 
 type Props = {
   message: Message;
@@ -39,10 +62,11 @@ function MessageBubbleImpl({ message, streaming, status, onRetry, feedback, onCo
   const [showThinking, setShowThinking] = useState(false);
   const [copied, setCopied] = useState(false);
 
-  const { text, doc, writing } = splitPdf(message.role === 'assistant' ? message.content : '');
+  const ayrik = gorselAyir(message.role === 'assistant' ? message.content : '');
+  const { text, doc, writing } = splitPdf(ayrik.metin);
   const pdfSource =
     message.role === 'assistant' && message.content
-      ? { content: doc || message.content, prompt: question, model: message.model ? getModel(message.model).name : undefined, sources: message.sources }
+      ? { content: cizimsiz(doc || ayrik.metin), prompt: question, model: message.model ? getModel(message.model).name : undefined, sources: message.sources }
       : null;
   const pdfView = usePdfViewer(pdfSource);
 
@@ -52,7 +76,7 @@ function MessageBubbleImpl({ message, streaming, status, onRetry, feedback, onCo
   };
 
   const copy = async () => {
-    await Clipboard.setStringAsync(message.content.replace(/<\/?pdf>\s*/gi, '').trim());
+    await Clipboard.setStringAsync((message.role === 'assistant' ? cizimsiz(ayrik.metin) : message.content).replace(/<\/?pdf>\s*/gi, '').trim());
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
     setCopied(true);
     setTimeout(() => setCopied(false), 1500);
@@ -122,9 +146,17 @@ function MessageBubbleImpl({ message, streaming, status, onRetry, feedback, onCo
 
       {message.comparisons?.length && feedback ? <ModelLabel model={feedback.model} /> : null}
       {text ? (
-        <Markdown style={mdStyles(t)} onLinkPress={openLink}>
-          {text}
-        </Markdown>
+        parcala(text).map((p, i) =>
+          p.grafik != null ? (
+            <Grafik key={i} json={p.grafik} bitti={!streaming || p.kapali} />
+          ) : p.cizim != null ? (
+            <Cizim key={i} json={p.cizim} bitti={!streaming || p.kapali} />
+          ) : (
+            <Markdown key={i} style={mdStyles(t)} onLinkPress={openLink}>
+              {matematik(p.metin)}
+            </Markdown>
+          ),
+        )
       ) : null}
       {streaming && writing ? (
         <View style={[styles.inline, { paddingVertical: 6 }]}>
@@ -133,6 +165,7 @@ function MessageBubbleImpl({ message, streaming, status, onRetry, feedback, onCo
         </View>
       ) : null}
 
+      {ayrik.konu && !doc && !/```(cizim|grafik)/.test(text) ? <Gorseller konu={ayrik.konu} /> : null}
       {message.sources && message.sources.length > 0 ? (
         <View style={styles.sources}>
           {message.sources.slice(0, 6).map((s, i) => (

@@ -116,7 +116,7 @@ export async function streamChat(req: ChatRequest, h: ChatHandlers, deviceId: st
         maxTokens: req.maxTokens ?? 1024,
         ...(req.image ? { image: req.image } : {}),
         ...(req.docId ? { docId: req.docId } : {}),
-        ...(req.pdf ? { pdf: 2 } : {}),
+        ...(req.pdf ? { pdf: 2, grafik: true, gorsel: true, cizim: true } : {}),
       }),
       signal,
     });

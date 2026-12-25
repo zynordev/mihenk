@@ -22,4 +22,5 @@ open(p, 'w', encoding='utf-8').write(s)
 P
 cp web/favicon.svg "$H.yeni/simge.svg"; cp web/og.png "$H.yeni/og.png"; cp web/simge-*.png "$H.yeni/"; cp web/simge-48.png "$H.yeni/favicon.ico"
 echo '{"name":"Mihenk","short_name":"Mihenk","lang":"tr","start_url":"/","display":"standalone","background_color":"#F4F3F0","theme_color":"#F4F3F0","icons":[{"src":"/simge-192.png","sizes":"192x192","type":"image/png"},{"src":"/simge-512.png","sizes":"512x512","type":"image/png"}]}' > "$H.yeni/site.webmanifest"
+cp -r web/cizim "$H.yeni/cizim" # Twemoji çizimleri (CC BY 4.0)
 rm -rf "$H.eski"; [ -d "$H" ] && mv "$H" "$H.eski"; mv "$H.yeni" "$H"; rm -rf "$H.eski"; du -sh "$H"

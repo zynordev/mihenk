@@ -125,7 +125,7 @@ function ChatScreen({ themePref, onTheme }: { themePref: ThemePref; onTheme: (p:
   const [conversations, setConversations] = useState<Conversation[]>([]);
   useModels(); // liste sunucudan yenilenince ekran da yenilenir
   const [modelId, setModelId] = useState<ModelId>(DEFAULT_MODEL);
-  const [webSearch, setWebSearch] = useState(false);
+  const [webSearch, setWebSearch] = useState(WEB); // web'de açık gelir; kullanıcı kapatırsa hatırlanır
   const [thinking, setThinking] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [status, setStatus] = useState<string | null>(null);
@@ -246,7 +246,8 @@ function ChatScreen({ themePref, onTheme }: { themePref: ThemePref; onTheme: (p:
       if (saved && known) setModelId(saved);
       // Liste ilk kez iniyorsa kayıtlı seçim ancak o zaman tanınır
       refreshCatalog().then(() => !known && getModel(saved).available && setModelId((m) => (m === DEFAULT_MODEL ? saved! : m)));
-      setWebSearch((await db.getSetting('web')) === '1');
+      const w = await db.getSetting('web');
+      setWebSearch(w == null ? WEB : w === '1');
       setThinking((await db.getSetting('thinking')) === '1');
       refreshConversations();
       try {
@@ -372,14 +373,14 @@ function ChatScreen({ themePref, onTheme }: { themePref: ThemePref; onTheme: (p:
   /** PDF yalnızca Magibu (görsel destekli) modelle kullanılır; işlemci modelleri belgeyi görmez. */
   const activeDoc = getModel(modelId).supportsImage ? doc : null;
 
-  const pickPdf = async () => {
+  const pickPdf = async (birakilan?: File) => {
     if (docProgress != null) return;
     let src: ReturnType<typeof secilen> | null = null;
     try {
       // Seçici dosyayı önbelleğe kopyalar ve gerçek adını verir
-      const res = await DocumentPicker.getDocumentAsync({ type: '*/*', copyToCacheDirectory: true, multiple: false });
-      if (res.canceled || !res.assets?.[0]) return;
-      const asset = res.assets[0];
+      const res = birakilan ? null : await DocumentPicker.getDocumentAsync({ type: '*/*', copyToCacheDirectory: true, multiple: false });
+      const asset = birakilan ? { name: birakilan.name, size: birakilan.size, file: birakilan, uri: '', lastModified: birakilan.lastModified } : res?.assets?.[0];
+      if (!asset) return;
       const name = asset.name || 'belge';
       const f = (src = secilen(asset));
       const size = f.size;
@@ -410,6 +411,7 @@ function ChatScreen({ themePref, onTheme }: { themePref: ThemePref; onTheme: (p:
   const send = async (text: string, image?: Attachment, hooks?: AskHooks) => {
     const d = activeDoc;
     if (!text && d) text = 'Bu belgeyi özetle.';
+    if (!text && image) text = 'Bu görselde ne var? Soruysa çöz.';
     if (!text) return;
     if (WEB && !consented) {
       setConsented(true); // bildirim yazma kutusunun altında duruyordu
@@ -670,7 +672,8 @@ function ChatScreen({ themePref, onTheme }: { themePref: ThemePref; onTheme: (p:
                 onSend={send}
                 doc={doc}
                 docProgress={docProgress}
-                onPickPdf={pickPdf}
+                onPickPdf={() => pickPdf()}
+                onDropFile={pickPdf}
                 onClearDoc={clearDoc}
                 onStop={stop}
                 onError={setToast}
