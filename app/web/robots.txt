@@ -1,0 +1,7 @@
+User-agent: *
+Allow: /
+Disallow: /api/
+Disallow: /llm/
+Disallow: /ses/
+
+Sitemap: https://mihenkai.com.tr/sitemap.xml

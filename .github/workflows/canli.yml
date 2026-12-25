@@ -1,0 +1,61 @@
+# main'e giren web kodu: denetim -> onay (canli ortamı) -> sunucu paketi kendisi alır.
+# Sunucuya giriş bilgisi burada YOK. Sunucu, onaylanmış son çalışmanın "site" paketini indirir.
+name: Canlı site
+
+on:
+  push:
+    branches: [main]
+    paths: ['app/**', 'site/**', 'llm/katalog.json', '.github/workflows/canli.yml', '.github/workflows/ci.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: canli
+  cancel-in-progress: true
+
+jobs:
+  denetim:
+    uses: ./.github/workflows/ci.yml
+
+  paket:
+    needs: denetim
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+      - run: npm ci
+        working-directory: app
+      - run: MIHENK_SITE=1 scripts/web.sh dist-web
+        working-directory: app
+      - run: |
+          mkdir site-paket
+          mv app/dist-web site-paket/web
+          mv app/dist-web-gen site-paket/gen
+          mkdir site-paket/tanitim && cp -r site/index.html site/indir site-paket/tanitim/
+          test -s site-paket/web/index.html && test -s site-paket/gen/index.html
+      - uses: actions/upload-artifact@v4
+        with:
+          name: site
+          path: site-paket
+          retention-days: 30
+
+  canli:
+    name: Canlıya al
+    needs: paket
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment:
+      name: canli
+      url: https://mihenkai.com.tr
+    steps:
+      - run: echo "Onaylandı. Sunucu paketi birkaç dakika içinde alır."

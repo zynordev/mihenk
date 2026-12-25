@@ -47,3 +47,9 @@ Bu depodaki kod [MIT](LICENSE) lisanslıdır. Üçüncü taraf parçalar kendi l
 
 Hata ve öneriler için issue açabilirsiniz. Güvenlik açıklarını herkese açık yazmadan önce
 info@hkyazilim.com.tr adresine bildirin.
+
+## Yayın
+
+`main` dalına giren kod önce denetimden geçer. Ardından **Canlı site** akışı, `canli` ortamının onayını bekler
+(Actions → ilgili çalışma → *Review deployments*). Onaydan sonra sunucu paketi kendisi indirir ve siteyi değiştirir;
+depoda sunucu anahtarı yoktur. Yeni sürüm açılmazsa sunucu önceki sürüme döner.
