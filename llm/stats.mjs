@@ -45,6 +45,8 @@ export const PAGES = { bilgeai: 'bilgeai.info.tr', kisa: 'bilge…/indir', link:
 const pageOf = (p) => (Object.hasOwn(PAGES, p) ? p : 'diger');
 
 export function recordDownload(page) {
+  // Uygulama içinden güncelleme yeni indirme sayılmaz
+  if (page === 'guncelleme') return append(`guncelleme-${day()}.jsonl`, { t: Date.now() });
   append(`indirme-${day()}.jsonl`, { t: Date.now(), p: pageOf(page) });
 }
 

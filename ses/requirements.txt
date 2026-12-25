@@ -1,0 +1,10 @@
+fastapi==0.168.3
+faster-whisper==1.2.1
+huggingface_hub==2.8.0
+numpy==2.5.5
+pydantic==2.14.4
+python-multipart==0.0.37
+sherpa-onnx==1.13.8
+soundfile==0.14.0
+torch==2.16.0
+uvicorn==0.58.0

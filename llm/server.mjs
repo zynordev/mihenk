@@ -27,6 +27,22 @@ const USAGE_FILE = process.env.USAGE_FILE || '/var/lib/mihenk-llm/usage.json';
 /** Uygulamadaki model kimliği → yerel llama-server portu ve isteğe eklenecek ayarlar */
 const MODELS = JSON.parse(fs.readFileSync(new URL('./models.json', import.meta.url), 'utf8'));
 
+const CATALOG = new URL('./katalog.json', import.meta.url);
+let catalogCache = { mtime: 0, text: '{"models":[]}' };
+function catalog() {
+  try {
+    const mtime = fs.statSync(CATALOG).mtimeMs;
+    if (mtime !== catalogCache.mtime) {
+      const j = JSON.parse(fs.readFileSync(CATALOG, 'utf8'));
+      if (!j.models?.some((m) => m.available)) throw new Error('kullanılabilir model yok');
+      catalogCache = { mtime, text: JSON.stringify(j) };
+    }
+  } catch (e) {
+    console.error('katalog.json:', e.message);
+  }
+  return catalogCache.text;
+}
+
 // --- Günlük sayaç (IP başına) ---
 let usage = { date: '', counts: {} };
 try {
@@ -190,6 +206,11 @@ http
   .createServer(async (req, res) => {
     const url = new URL(req.url, 'http://x');
     if (req.method === 'GET' && url.pathname === '/health') return json(res, 200, { ok: true });
+    // Uygulamadaki model listesi. katalog.json değişince yeniden başlatmadan yayılır; bozuksa son sağlam hâli verilir.
+    if (req.method === 'GET' && url.pathname === '/katalog') {
+      res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-cache' });
+      return res.end(catalog());
+    }
     if (req.method === 'GET' && url.pathname === '/models') {
       return json(res, 200, { models: Object.keys(MODELS).map((id) => ({ id, ready: !!health[id] })), queued: queue.length + (busy ? 1 : 0) });
     }

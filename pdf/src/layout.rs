@@ -311,7 +311,7 @@ pub fn analyze(pages: Vec<RawPage>, opts: &LayoutOptions) -> Doc {
         }
     }
 
-    let mut doc = Doc { title: None, pages: pages.len() as u16, blocks: Vec::new(), images: Vec::new(), scanned: Vec::new(), warnings: Vec::new() };
+    let mut doc = Doc { title: None, pages: pages.len() as u16, blocks: Vec::new(), images: Vec::new(), scanned: Vec::new(), warnings: Vec::new(), unit: crate::model::Unit::Page, source: "PDF".into(), rows: 0 };
     let mut paragraphs_seen: HashMap<String, usize> = HashMap::new();
     // Title: the largest heading on the first page that has text.
     let mut title: Option<(f32, String)> = None;

@@ -1,0 +1,16 @@
+[Unit]
+Description=Mihenk ses servisi (Whisper STT + Ahenk Cep TTS)
+After=network-online.target
+
+[Service]
+WorkingDirectory=/opt/mihenk-ses
+ExecStart=/opt/mihenk-ses/venv/bin/uvicorn server:app --host 127.0.0.1 --port 8091 --no-access-log --workers 1
+Restart=on-failure
+RestartSec=5
+Nice=-5
+Environment=SES_THREADS=6
+Environment=HF_HUB_OFFLINE=1
+MemoryMax=8G
+
+[Install]
+WantedBy=multi-user.target

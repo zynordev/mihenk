@@ -35,5 +35,12 @@
         "enable_thinking": true
       }
     }
+  },
+  "ufakzeka-2": {
+    "port": 18197,
+    "params": {
+      "temperature": 0.5,
+      "top_p": 0.9
+    }
   }
 }

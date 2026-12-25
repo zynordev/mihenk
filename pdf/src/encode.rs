@@ -15,11 +15,21 @@
 
 use crate::model::{BlockKind, Doc};
 
-/// Rough token count. Calibrated on Magibu Melez's tokenizer for Turkish prose (≈2.75 chars/token);
-/// slightly pessimistic so a budget is never overrun.
+/// Token count, erring slightly high. Measured on Magibu Melez (2026-12-23): every digit is a token of
+/// its own, symbols almost, letters come at 3 or more per token. Counting plain characters, as before,
+/// put a spreadsheet at half its real size and overflowed the context.
 pub fn estimate_tokens(s: &str) -> usize {
-    let chars = s.chars().count();
-    (chars as f32 / chars_per_token()).ceil() as usize + s.matches('\n').count() / 4
+    let (mut letters, mut digits, mut marks) = (0usize, 0usize, 0usize);
+    for c in s.chars() {
+        if c.is_alphabetic() {
+            letters += 1;
+        } else if c.is_ascii_digit() {
+            digits += 1;
+        } else if c != ' ' {
+            marks += 1;
+        }
+    }
+    (letters as f32 / chars_per_token() + digits as f32 + marks as f32 * 0.9).ceil() as usize
 }
 
 /// Measured on Magibu: 3.5-4.1 chars/token on real Turkish and English PDFs, 2.75 on chatty
@@ -239,7 +249,7 @@ mod tests {
     use crate::model::{Block, Doc};
 
     fn doc(blocks: Vec<Block>) -> Doc {
-        Doc { title: None, pages: 2, blocks, images: vec![], scanned: vec![], warnings: vec![] }
+        Doc { title: None, pages: 2, blocks, images: vec![], scanned: vec![], warnings: vec![], unit: crate::model::Unit::Page, source: "PDF".into(), rows: 0 }
     }
 
     #[test]
