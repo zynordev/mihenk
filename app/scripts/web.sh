@@ -23,4 +23,7 @@ P
 cp web/favicon.svg "$H.yeni/simge.svg"; cp web/og.png "$H.yeni/og.png"; cp web/simge-*.png "$H.yeni/"; cp web/simge-48.png "$H.yeni/favicon.ico"
 echo '{"name":"Mihenk","short_name":"Mihenk","lang":"tr","start_url":"/","display":"standalone","background_color":"#F4F3F0","theme_color":"#F4F3F0","icons":[{"src":"/simge-192.png","sizes":"192x192","type":"image/png"},{"src":"/simge-512.png","sizes":"512x512","type":"image/png"}]}' > "$H.yeni/site.webmanifest"
 cp -r web/cizim "$H.yeni/cizim" # Twemoji çizimleri (CC BY 4.0)
+# Yalnız bizim sitelerimiz için: arama sayfaları ve mihenk.gen.tr ana sayfası (adresleri mihenkai.com.tr'yi gösterir)
+if [ -n "${MIHENK_SITE:-}" ]; then cp web/robots.txt "$H.yeni/"; python3 -I web/seo.py "$H.yeni"; fi
 rm -rf "$H.eski"; [ -d "$H" ] && mv "$H" "$H.eski"; mv "$H.yeni" "$H"; rm -rf "$H.eski"; du -sh "$H"
+if [ -n "${MIHENK_SITE:-}" ]; then python3 -I web/gen.py "$H" "$H-gen"; fi

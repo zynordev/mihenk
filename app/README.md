@@ -31,6 +31,8 @@ scripts/web.sh                                      # tarayıcı sürümü: dist
 | `EXPO_PUBLIC_MAGAZA=play` | Play paketinde kendini güncellemeyi kapatır |
 | `MIHENK_SIGNING` | İmza bilgilerinin durduğu dosya. Yoksa hata ayıklama anahtarıyla imzalanır |
 
+`MIHENK_SITE=1 scripts/web.sh` yalnız mihenkai.com.tr ve mihenk.gen.tr içindir: arama sayfaları kendi adreslerimizi gösterir. Kendi sitenizde kullanmayın.
+
 Varsayılan adresler bizim herkese açık, günlük sınırlı demo sunucumuzdur. Kendi sürümünüzü
 yayımlayacaksanız kendi sunucunuzu kullanın; `app.json` içindeki paket adını, uygulama adını ve
 simgeyi de değiştirin.
