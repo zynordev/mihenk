@@ -9,6 +9,9 @@ axum = "0.8.9"
 base64 = "0.23.1"
 blake3 = "1.8.9"
 bytes = "1.12.2"
+calamine = { version = "0.40.0", features = ["dates"] }
+chrono = { version = "0.4.46", default-features = false, features = ["alloc"] }
+encoding_rs = "0.8.44"
 fast_image_resize = "6.2.0"
 futures-util = "0.3.34"
 getrandom = "0.4.4"
@@ -25,3 +28,4 @@ tokio = { version = "1.55.0", features = ["rt-multi-thread", "macros", "net", "p
 tracing = "0.1.45"
 tracing-subscriber = { version = "0.3.24", features = ["env-filter"] }
 unicode-normalization = "0.1.26"
+zip = { version = "9.10.1", default-features = false, features = ["deflate"] }

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AudioModule, RecordingPresets, setAudioModeAsync, useAudioRecorder } from 'expo-audio';
 import { ExpoSpeechRecognitionModule, useSpeechRecognitionEvent } from 'expo-speech-recognition';
+import { Platform } from 'react-native';
 import { transcribe } from './voice';
 
 /**
@@ -19,7 +20,8 @@ export function useDictation(opts: {
 }) {
   const [state, setState] = useState<DictationState>('idle');
   const stateRef = useRef<DictationState>('idle');
-  const native = useRef(true);
+  // Tarayıcının kendi tanıyıcısı sesi başka şirkete gönderir: web'de doğrudan kendi sunucumuz kullanılır
+  const native = useRef(Platform.OS !== 'web');
   const base = useRef(''); // dikte başlamadan önceki yazı + kesinleşen parçalar
   const recorder = useAudioRecorder(recordOptions);
   const o = useRef(opts);
@@ -46,11 +48,11 @@ export function useDictation(opts: {
 
   const start = useCallback(async () => {
     if (stateRef.current !== 'idle') return;
-    const perm = await ExpoSpeechRecognitionModule.requestPermissionsAsync().catch(() =>
+    const perm = await (native.current ? ExpoSpeechRecognitionModule.requestPermissionsAsync() : AudioModule.requestRecordingPermissionsAsync()).catch(() =>
       AudioModule.requestRecordingPermissionsAsync(),
     );
     if (!perm.granted) {
-      o.current.onError('Mikrofon izni verilmedi. Ayarlar > Uygulamalar > Mihenk > İzinler bölümünden açabilirsiniz.');
+      o.current.onError(Platform.OS === 'web' ? 'Mikrofon izni verilmedi. Adres çubuğundaki kilit simgesinden açabilirsiniz.' : 'Mikrofon izni verilmedi. Ayarlar > Uygulamalar > Mihenk > İzinler bölümünden açabilirsiniz.');
       return;
     }
     base.current = o.current.getText();

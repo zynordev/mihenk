@@ -1,8 +1,9 @@
-//! HTTP service (loopback only; Caddy exposes `POST /api/pdf` -> `/v1/docs`, nothing else).
+//! HTTP service (loopback only; Caddy exposes `/api/pdf` -> `/v1/docs` and `/api/pdf-olustur` -> `/v1/render`).
 //!
 //! * `POST /v1/docs`             upload a PDF, get a document id (parsed once, kept in memory).
 //! * `POST /v1/chat/completions` OpenAI-compatible: with `X-Mihenk-Doc`, the last user message is
 //!   rewritten to carry the document parts its question needs, then streamed to the model API.
+//! * `POST /v1/render`           Markdown answer -> PDF file (nothing is kept).
 //! * `GET /healthz`
 
 use crate::config::Config;
@@ -48,6 +49,7 @@ pub struct App {
     docs: moka::future::Cache<String, Arc<Stored>>,
     by_hash: moka::future::Cache<[u8; 32], Arc<ParsedDoc>>,
     parse_slots: Semaphore,
+    render_slots: Semaphore,
     uploads: Mutex<HashMap<String, Vec<u64>>>,
     doc_hits: Mutex<HashMap<String, Vec<u64>>>,
     http: reqwest::Client,
@@ -66,6 +68,7 @@ pub fn router(cfg: Config) -> anyhow::Result<Router> {
     let app = Arc::new(App {
         exe: std::env::current_exe()?,
         parse_slots: Semaphore::new(cfg.parse_concurrency.max(1)),
+        render_slots: Semaphore::new(2),
         uploads: Mutex::new(HashMap::new()),
         doc_hits: Mutex::new(HashMap::new()),
         docs,
@@ -94,6 +97,7 @@ pub fn router(cfg: Config) -> anyhow::Result<Router> {
         .route("/healthz", get(|| async { "ok" }))
         .route("/v1/docs", post(upload))
         .route("/v1/chat/completions", post(chat))
+        .route("/v1/render", post(render_pdf).layer(DefaultBodyLimit::max(512 * 1024)))
         .layer(DefaultBodyLimit::max(cfg.max_bytes + 64 * 1024))
         .with_state(app))
 }
@@ -147,8 +151,8 @@ fn check_rate(map: &Mutex<HashMap<String, Vec<u64>>>, ip: &str, per_hour: usize,
     true
 }
 
-fn rate_ok(app: &App, ip: &str) -> bool {
-    check_rate(&app.uploads, ip, app.cfg.uploads_per_hour, app.cfg.uploads_per_day)
+fn rate_ok(app: &App, ip: &str, per_hour: usize, per_day: usize) -> bool {
+    check_rate(&app.uploads, ip, per_hour, per_day)
 }
 
 fn hit_rate_ok(app: &App, ip: &str) -> bool {
@@ -164,39 +168,43 @@ fn new_id() -> String {
 async fn upload(State(app): State<Arc<App>>, headers: HeaderMap, body: Bytes) -> Response {
     let started = Instant::now();
     if body.len() > app.cfg.max_bytes {
-        return err(StatusCode::PAYLOAD_TOO_LARGE, "too_large", &format!("PDF en fazla {} MB olabilir.", app.cfg.max_bytes / 1024 / 1024));
-    }
-    if body.len() < 64 || !body[..body.len().min(1024)].windows(5).any(|w| w == b"%PDF-") {
-        return err(StatusCode::UNSUPPORTED_MEDIA_TYPE, "not_pdf", "Bu dosya bir PDF değil.");
+        return err(StatusCode::PAYLOAD_TOO_LARGE, "too_large", &format!("Dosya en fazla {} MB olabilir.", app.cfg.max_bytes / 1024 / 1024));
     }
     let ip = client_ip(&headers);
     if !hit_rate_ok(&app, &ip) {
         return err(StatusCode::TOO_MANY_REQUESTS, "rate_limited", "Çok fazla PDF yüklendi. Lütfen biraz sonra tekrar deneyin.");
     }
     let name = display_name(&headers);
-    let hash = *blake3::hash(&body).as_bytes();
+    if body.is_empty() {
+        return reject("empty", None, app.cfg.max_pages);
+    }
+    if let Err(code) = crate::office::detect(&body, &name) {
+        return reject(code, None, app.cfg.max_pages);
+    }
+    // The extension decides between text formats, so it is part of the identity.
+    let hash = *blake3::Hasher::new().update(&body).update(name.rsplit('.').next().unwrap_or("").to_lowercase().as_bytes()).finalize().as_bytes();
     let parsed = if let Some(p) = app.by_hash.get(&hash).await {
         p
     } else {
-        if !rate_ok(&app, &ip) {
-            return err(StatusCode::TOO_MANY_REQUESTS, "rate_limited", "Çok fazla PDF yüklendi. Lütfen biraz sonra tekrar deneyin.");
+        if !rate_ok(&app, &ip, app.cfg.uploads_per_hour, app.cfg.uploads_per_day) {
+            return err(StatusCode::TOO_MANY_REQUESTS, "rate_limited", "Çok fazla dosya yüklendi. Lütfen biraz sonra tekrar deneyin.");
         }
         let Ok(permit) = tokio::time::timeout(Duration::from_secs(20), app.parse_slots.acquire()).await else {
             return err(StatusCode::SERVICE_UNAVAILABLE, "busy", "Sunucu şu an yoğun. Lütfen birkaç saniye sonra tekrar deneyin.");
         };
         let limits = Limits { address_space: app.cfg.parse_address_space, cpu_seconds: app.cfg.parse_cpu_seconds, wall: app.cfg.parse_wall };
-        let outcome = parse_in_child(&app.exe, &body, &limits).await;
+        let outcome = parse_in_child(&app.exe, &body, &name, &limits).await;
         drop(permit);
         let doc = match outcome {
             Ok(ChildOutcome::Doc(d)) => d,
             Ok(ChildOutcome::Rejected { code, pages }) => return reject(&code, pages, app.cfg.max_pages),
             Err(e) => {
                 tracing::error!("parser: {e:#}");
-                return err(StatusCode::INTERNAL_SERVER_ERROR, "internal", "PDF işlenemedi.");
+                return err(StatusCode::INTERNAL_SERVER_ERROR, "internal", "Dosya işlenemedi.");
             }
         };
         if doc.blocks.is_empty() && doc.images.is_empty() {
-            return err(StatusCode::UNPROCESSABLE_ENTITY, "empty", "Bu PDF'te okunabilir metin ya da görsel bulunamadı.");
+            return reject("empty", None, app.cfg.max_pages);
         }
         let parsed = Arc::new(build_parsed(doc));
         app.by_hash.insert(hash, parsed.clone()).await;
@@ -214,6 +222,9 @@ async fn upload(State(app): State<Arc<App>>, headers: HeaderMap, body: Bytes) ->
         "name": stored.name,
         "pages": stored.parsed.doc.pages,
         "title": stored.parsed.doc.title,
+        "label": stored.parsed.doc.label(),
+        "source": stored.parsed.doc.source,
+        "warning": stored.parsed.doc.warnings.first(),
         "tokens": stored.parsed.index.total_tokens,
         "fitsWhole": stored.parsed.index.total_tokens <= app.cfg.doc_max_tokens,
         "figures": figures,
@@ -223,15 +234,72 @@ async fn upload(State(app): State<Arc<App>>, headers: HeaderMap, body: Bytes) ->
     .into_response()
 }
 
+async fn render_pdf(State(app): State<Arc<App>>, headers: HeaderMap, Json(req): Json<crate::render::Request>) -> Response {
+    if req.markdown.trim().is_empty() {
+        return err(StatusCode::BAD_REQUEST, "empty", "PDF yapılacak metin yok.");
+    }
+    if req.markdown.len() > crate::render::MAX_MARKDOWN {
+        return err(StatusCode::PAYLOAD_TOO_LARGE, "too_large", "Metin PDF için çok uzun.");
+    }
+    if !rate_ok(&app, &format!("pdf:{}", client_ip(&headers)), app.cfg.renders_per_hour, app.cfg.renders_per_day) {
+        return err(StatusCode::TOO_MANY_REQUESTS, "rate_limited", "Çok fazla PDF oluşturuldu. Lütfen biraz sonra tekrar deneyin.");
+    }
+    let Ok(_permit) = tokio::time::timeout(Duration::from_secs(15), app.render_slots.acquire()).await else {
+        return err(StatusCode::SERVICE_UNAVAILABLE, "busy", "Sunucu şu an yoğun. Lütfen birkaç saniye sonra tekrar deneyin.");
+    };
+    let started = Instant::now();
+    match crate::render::render(&app.cfg.typst_dir, Some((&app.http, app.cfg.atelier_url.as_str())).filter(|x| !x.1.is_empty()), &new_id(), &req).await {
+        Ok(r) => {
+            tracing::info!(chars = req.markdown.len(), bytes = r.pdf.len(), ms = started.elapsed().as_millis() as u64, "pdf created");
+            let name: String = r.title.chars().filter(|c| c.is_alphanumeric() || matches!(c, ' ' | '-' | '_' | '.')).take(70).collect();
+            let name = name.trim().trim_matches('.').trim();
+            let encoded: String = format!("{}.pdf", if name.is_empty() { "Belge" } else { name })
+                .bytes()
+                .map(|b| if b.is_ascii_alphanumeric() || b"-_.".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") })
+                .collect();
+            if req.preview {
+                let limits = Limits { address_space: app.cfg.parse_address_space, cpu_seconds: app.cfg.parse_cpu_seconds, wall: app.cfg.parse_wall };
+                // The file matters more than its preview: without pictures the client still offers the download.
+                let pages = crate::isolate::pages_in_child(&app.exe, &r.pdf, &limits).await.unwrap_or_else(|e| {
+                    tracing::error!("{e:#}");
+                    Vec::new()
+                });
+                let b64 = base64::engine::general_purpose::STANDARD;
+                let pages: Vec<Value> = pages.iter().map(|p| json!({ "w": p.width, "h": p.height, "src": format!("data:image/png;base64,{}", b64.encode(&p.png)) })).collect();
+                return ([(header::CACHE_CONTROL, "no-store")], Json(json!({ "title": r.title, "fileName": encoded, "pdf": b64.encode(&r.pdf), "pages": pages }))).into_response();
+            }
+            let mut resp = Response::new(Body::from(r.pdf));
+            let h = resp.headers_mut();
+            h.insert(header::CONTENT_TYPE, HeaderValue::from_static("application/pdf"));
+            h.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+            if let Ok(v) = HeaderValue::from_str(&format!("attachment; filename=\"belge.pdf\"; filename*=UTF-8''{encoded}")) {
+                h.insert(header::CONTENT_DISPOSITION, v);
+            }
+            if let Ok(v) = HeaderValue::from_str(&encoded) {
+                h.insert("x-file-name", v);
+            }
+            resp
+        }
+        Err(e) => {
+            tracing::error!("render: {e:#}");
+            err(StatusCode::INTERNAL_SERVER_ERROR, "render_failed", "PDF oluşturulamadı.")
+        }
+    }
+}
+
 fn reject(code: &str, pages: Option<u16>, max_pages: u16) -> Response {
     match code {
         "too_many_pages" => err(StatusCode::UNPROCESSABLE_ENTITY, code, &format!("PDF en fazla {max_pages} sayfa olabilir{}.", pages.map(|p| format!(" (bu dosya {p} sayfa)")).unwrap_or_default())),
-        "encrypted" => err(StatusCode::UNPROCESSABLE_ENTITY, code, "Bu PDF şifreli. Şifresiz bir kopyasını ekleyin."),
+        "encrypted" => err(StatusCode::UNPROCESSABLE_ENTITY, code, "Bu dosya parolalı. Parolasız bir kopyasını ekleyin."),
         "not_pdf" => err(StatusCode::UNSUPPORTED_MEDIA_TYPE, code, "Bu dosya bir PDF değil."),
-        "too_large" => err(StatusCode::PAYLOAD_TOO_LARGE, code, "PDF çok büyük."),
-        "timeout" => err(StatusCode::UNPROCESSABLE_ENTITY, code, "PDF'i işlemek çok uzun sürdü. Daha sade bir dosya deneyin."),
-        "engine" => err(StatusCode::INTERNAL_SERVER_ERROR, code, "PDF motoru şu an kullanılamıyor."),
-        _ => err(StatusCode::UNPROCESSABLE_ENTITY, "corrupt", "PDF açılamadı; dosya bozuk olabilir."),
+        "too_large" => err(StatusCode::PAYLOAD_TOO_LARGE, code, "Dosya çok büyük."),
+        "timeout" => err(StatusCode::UNPROCESSABLE_ENTITY, code, "Dosyayı işlemek çok uzun sürdü. Daha küçük ya da sade bir dosya deneyin."),
+        "empty" => err(StatusCode::UNPROCESSABLE_ENTITY, code, "Bu dosyada okunabilir metin ya da görsel bulunamadı."),
+        "image" => err(StatusCode::UNSUPPORTED_MEDIA_TYPE, code, "Bu bir görsel. Görsel düğmesiyle ekleyin."),
+        "old_office" => err(StatusCode::UNSUPPORTED_MEDIA_TYPE, code, "Eski .doc ve .ppt dosyaları okunamıyor. .docx, .pptx ya da PDF olarak kaydedip ekleyin."),
+        "unsupported" => err(StatusCode::UNSUPPORTED_MEDIA_TYPE, code, "Bu dosya türü okunamıyor. PDF, Word, Excel, PowerPoint, CSV ve metin dosyaları eklenebilir."),
+        "engine" => err(StatusCode::INTERNAL_SERVER_ERROR, code, "Belge motoru şu an kullanılamıyor."),
+        _ => err(StatusCode::UNPROCESSABLE_ENTITY, "corrupt", "Dosya açılamadı; bozuk olabilir."),
     }
 }
 
@@ -268,7 +336,7 @@ async fn chat(State(app): State<Arc<App>>, headers: HeaderMap, body: Bytes) -> R
     let mut meta: Option<(String, String, String)> = None;
     if !doc_id.is_empty() {
         let Some(stored) = app.docs.get(doc_id).await else {
-            return err(StatusCode::GONE, "pdf_expired", "PDF'in süresi doldu. Lütfen dosyayı yeniden ekleyin.");
+            return err(StatusCode::GONE, "pdf_expired", "Dosyanın süresi doldu. Lütfen dosyayı yeniden ekleyin.");
         };
         match inject(&app.cfg, &stored, &mut req) {
             Ok(m) => meta = Some(m),
@@ -366,7 +434,7 @@ mod tests {
                 ]
             })
             .collect();
-        Stored { name: "rapor.pdf".into(), parsed: Arc::new(build_parsed(Doc { title: None, pages, blocks, images: vec![], scanned: vec![], warnings: vec![] })) }
+        Stored { name: "rapor.pdf".into(), parsed: Arc::new(build_parsed(Doc { title: None, pages, blocks, images: vec![], scanned: vec![], warnings: vec![], unit: crate::model::Unit::Page, source: "PDF".into(), rows: 0 })) }
     }
 
     fn cfg() -> Config {

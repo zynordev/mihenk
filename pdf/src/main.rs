@@ -4,6 +4,7 @@
 //! Subcommands:
 //!   serve                                   HTTP service (default)
 //!   parse                                   internal: sandboxed child, stdin PDF -> stdout framed doc
+//!   pages                                   internal: sandboxed child, stdin PDF -> page pictures
 //!   inspect FILE [QUESTION] [--budget N] [--json]
 //!                                           run the pipeline in-process, print what the model would get
 
@@ -15,8 +16,11 @@ mod imgopt;
 mod isolate;
 mod layout;
 mod model;
+mod office;
+mod render;
 mod select;
 mod server;
+mod sheet;
 
 use anyhow::{Context, Result};
 use config::Config;
@@ -33,6 +37,7 @@ fn main() -> Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.first().map(String::as_str) {
         Some("parse") => isolate::run_child(&cfg.pdfium_dir, &cfg.extract_options(), cfg.max_bytes),
+        Some("pages") => isolate::run_pages_child(&cfg.pdfium_dir, cfg.max_bytes),
         Some("inspect") => inspect(&cfg, &args[1..]),
         None | Some("serve") => serve(cfg),
         Some(other) => anyhow::bail!("unknown command {other} (serve | parse | inspect)"),
@@ -77,15 +82,20 @@ fn inspect(cfg: &Config, args: &[String]) -> Result<()> {
     }
     let bytes = std::fs::read(file)?;
     let t0 = std::time::Instant::now();
-    let pdfium = extract::bind(&cfg.pdfium_dir)?;
-    let pages = extract::extract(&pdfium, &bytes, &cfg.extract_options())?;
+    let name = std::path::Path::new(file).file_name().and_then(|n| n.to_str()).unwrap_or("belge");
+    let kind = office::detect(&bytes, name).map_err(|c| anyhow::anyhow!("{c}"))?;
+    let (doc, raw_chars) = if kind == office::Kind::Pdf {
+        let pdfium = extract::bind(&cfg.pdfium_dir)?;
+        let pages = extract::extract(&pdfium, &bytes, &cfg.extract_options())?;
+        let n: usize = pages.iter().map(|p| p.chars.len()).sum();
+        (layout::analyze(pages, &layout::LayoutOptions::default()), n)
+    } else {
+        (office::parse(kind, &bytes, name, &cfg.extract_options()).map_err(|c| anyhow::anyhow!("{c}"))?, 0)
+    };
     let t_extract = t0.elapsed();
-    let raw_chars: usize = pages.iter().map(|p| p.chars.len()).sum();
-    let doc = layout::analyze(pages, &layout::LayoutOptions::default());
     let index = select::Index::new(encode::chunk(&doc));
     let t_all = t0.elapsed();
     let sel = select::select(&doc, &index, &select::Ask { question: &question, previous: None, budget, max_images: cfg.max_images });
-    let name = std::path::Path::new(file).file_name().and_then(|n| n.to_str()).unwrap_or("belge.pdf");
     let wrapped = select::wrap_question(&doc, name, &sel, &question);
     if as_json {
         let images: Vec<_> = doc

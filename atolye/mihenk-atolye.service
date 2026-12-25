@@ -1,0 +1,30 @@
+[Unit]
+Description=Mihenk atölye (modelin tasarladığı belgeyi kapalı ortamda PDF yapar)
+After=network.target
+
+[Service]
+ExecStart=/usr/bin/python3 -I /opt/mihenk-atolye/servis.py
+Environment=PORT=8098
+Restart=always
+RestartSec=2
+User=mihenk-atolye
+Group=mihenk-atolye
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+InaccessiblePaths=-/opt/bilge-demo -/opt/mihenk-llm -/opt/mihenk-api -/opt/mihenk-ses -/srv
+RestrictRealtime=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+CapabilityBoundingSet=
+IPAddressDeny=any
+IPAddressAllow=localhost
+UMask=0077
+MemoryMax=3G
+TasksMax=200
+CPUWeight=100
+Nice=5
+
+[Install]
+WantedBy=multi-user.target

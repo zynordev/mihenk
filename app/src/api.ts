@@ -4,6 +4,12 @@ import { getModel, type ModelId } from './models';
 
 export type Source = { title: string; url?: string; domain?: string; snippet?: string };
 
+/** Günlük hak: token ile ölçülür (kısa mesaj az, uzun yanıt çok harcar) */
+export type Quota = { remaining?: number; dailyLimit?: number; tokensLeft?: number; tokensTotal?: number };
+/** 0–1 arası kalan pay; sunucu bildirmediyse null */
+export const quotaShare = (q: Quota) =>
+  q.tokensTotal ? Math.max(0, (q.tokensLeft ?? 0) / q.tokensTotal) : q.dailyLimit ? Math.max(0, (q.remaining ?? 0) / q.dailyLimit) : null;
+
 export type HistoryTurn = { prompt: string; response: string };
 
 export type ChatRequest = {
@@ -15,21 +21,23 @@ export type ChatRequest = {
   image?: string; // data:image/jpeg;base64,...
   /** Sunucuya yüklenmiş PDF'in kimliği; soruyla ilgili bölümleri sunucu ekler */
   docId?: string;
+  /** Magibu'ya PDF verebildiği bildirilsin mi? PDF'i <pdf> bloğu olarak yazar (bkz. pdf.ts, splitPdf) */
+  pdf?: boolean;
   maxTokens?: number;
 };
 
-/** Sunucudaki PDF: dosyanın kendisi cihazda tutulmaz, yalnızca bu kayıt sohbete bağlanır. */
-export type DocRef = { id: string; name: string; pages: number; title?: string; at: number };
+/** Sunucudaki belge: dosyanın kendisi cihazda tutulmaz, yalnızca bu kayıt sohbete bağlanır. */
+export type DocRef = { id: string; name: string; pages: number; /** "12 sayfa", "3 slayt", "1.240 satır" */ label?: string; title?: string; at: number };
 
 export type ChatHandlers = {
-  onStart?: (d: { remaining?: number; dailyLimit?: number }) => void;
+  onStart?: (d: Quota) => void;
   onQueue?: (position: number) => void;
   onSearch?: (tool?: string) => void;
   onSources?: (sources: Source[]) => void;
   onDoc?: (d: { pages: number[]; partial: boolean }) => void;
   onThinking?: (text: string) => void;
   onToken: (text: string) => void;
-  onDone?: (d: { remaining?: number; dailyLimit?: number; tokens?: number }) => void;
+  onDone?: (d: Quota & { tokens?: number }) => void;
 };
 
 export class ApiError extends Error {
@@ -39,7 +47,7 @@ export class ApiError extends Error {
 }
 
 /**
- * PDF'i sunucudaki PDF hizmetine yükler (en çok 20 sayfa, 20 MB). Dosya orada okunur ve
+ * Dosyayı (PDF, Word, Excel, sunum, CSV, metin…) sunucuya yükler; en çok 20 MB. Dosya orada okunur ve
  * 1 saat kullanılmazsa silinir. Yükleme ilerlemesi 0–1 arası bildirilir.
  */
 export async function uploadPdf(
@@ -52,9 +60,9 @@ export async function uploadPdf(
   deviceId: string,
   onProgress?: (p: number) => void,
 ): Promise<DocRef> {
-  if (file.size > 20 * 1024 * 1024) throw new ApiError('PDF en fazla 20 MB olabilir.');
+  if (file.size > 20 * 1024 * 1024) throw new ApiError('Dosya en fazla 20 MB olabilir.');
   const url = `${API_BASE}/api/pdf`;
-  const headers = { 'Content-Type': 'application/pdf', 'X-File-Name': encodeURIComponent(file.name || 'belge.pdf'), 'X-Device-Id': deviceId };
+  const headers = { 'Content-Type': 'application/octet-stream', 'X-File-Name': encodeURIComponent(file.name || 'belge.pdf'), 'X-Device-Id': deviceId };
   let r: { status: number; body: string };
   try {
     // Yerel yükleme ilerleme bildirir; olmazsa dosyayı okuyup düz fetch ile göndeririz
@@ -71,18 +79,18 @@ export async function uploadPdf(
       r = { status: resp.status, body: await resp.text() };
     } catch (e2) {
       console.warn('pdf upload (fetch) failed', String(e2));
-      throw new ApiError('PDF yüklenemedi; internet bağlantınızı kontrol edin.');
+      throw new ApiError('Dosya yüklenemedi; internet bağlantınızı kontrol edin.');
     }
   }
   let j: any = null;
   try {
     j = JSON.parse(r.body);
   } catch {}
-  if (r.status === 200 && j?.id) return { id: j.id, name: j.name, pages: j.pages, title: j.title || undefined, at: Date.now() };
-  throw new ApiError(j?.message || (r.status === 413 ? 'PDF en fazla 20 MB olabilir.' : `PDF yüklenemedi (${r.status}).`), j?.error);
+  if (r.status === 200 && j?.id) return { id: j.id, name: j.name, pages: j.pages, label: j.label, title: j.title || undefined, at: Date.now() };
+  throw new ApiError(j?.message || (r.status === 413 ? 'Dosya en fazla 20 MB olabilir.' : `Dosya yüklenemedi (${r.status}).`), j?.error);
 }
 
-export type Status = { remaining: number; dailyLimit: number; maxInputChars: number; queued: number };
+export type Status = Quota & { maxInputChars: number; queued: number };
 
 export async function getStatus(deviceId: string): Promise<Status> {
   const r = await fetch(`${API_BASE}/api/status`, { headers: { 'X-Device-Id': deviceId } });
@@ -108,6 +116,7 @@ export async function streamChat(req: ChatRequest, h: ChatHandlers, deviceId: st
         maxTokens: req.maxTokens ?? 1024,
         ...(req.image ? { image: req.image } : {}),
         ...(req.docId ? { docId: req.docId } : {}),
+        ...(req.pdf ? { pdf: 2, grafik: true, gorsel: true, cizim: true } : {}),
       }),
       signal,
     });

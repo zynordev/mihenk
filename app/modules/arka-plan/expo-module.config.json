@@ -1,0 +1,5 @@
+{
+  "platforms": ["apple", "android"],
+  "apple": { "modules": ["ArkaPlanModule"] },
+  "android": { "modules": ["ai.hkyazilim.arkaplan.ArkaPlanModule"] }
+}
