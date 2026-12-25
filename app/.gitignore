@@ -43,3 +43,8 @@ yarn-error.*
 /android
 /ios
 *.keystore
+dist-play/
+dist-web*/
+
+# yerel modül derlemesi
+modules/*/android/build/

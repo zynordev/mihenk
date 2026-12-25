@@ -111,6 +111,7 @@ export function ComparisonCard({
 }) {
   const t = useTheme();
   const [copied, setCopied] = useState(false);
+  const [showThinking, setShowThinking] = useState(false);
   const m = getModel(item.model);
   const markdownStyles = useMemo(() => mdStyles(t), [t]);
   const markdownRules = useMemo(() => mdRules(t), [t]);
@@ -128,7 +129,17 @@ export function ComparisonCard({
       style={[styles.card, { borderColor: t.border, backgroundColor: t.surface }]}
     >
       <ModelLabel model={item.model} />
-      {streaming && !item.content ? (
+      {item.thinking ? (
+        <Pressable onPress={() => setShowThinking((v) => !v)} style={[styles.thinkBox, { borderColor: t.border }]}>
+          <View style={styles.wait}>
+            <Ionicons name="bulb-outline" size={14} color={t.muted} />
+            <Text style={[styles.label, { color: t.muted }]}>{streaming && !item.content ? 'Düşünüyor…' : 'Düşünme süreci'}</Text>
+            <Ionicons name={showThinking ? 'chevron-up' : 'chevron-down'} size={14} color={t.muted} />
+          </View>
+          {showThinking ? <Text style={[styles.thinkText, { color: t.muted }]}>{item.thinking}</Text> : null}
+        </Pressable>
+      ) : null}
+      {streaming && (!item.content || status === 'Düşünüyor') ? (
         <View style={styles.wait}>
           <BrandMark size={20} pulse />
           <Text style={[styles.label, { color: t.muted }]}>{status || 'Yanıt hazırlanıyor'}…</Text>
@@ -195,4 +206,6 @@ const styles = StyleSheet.create({
   name: { fontSize: 13.5, lineHeight: 18, fontFamily: fonts.sansSemi, letterSpacing: 0.1, marginBottom: 8 },
   wait: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingVertical: 4 },
   iconBtn: { width: 32, height: 32, borderRadius: 16, alignItems: 'center', justifyContent: 'center' },
+  thinkBox: { borderWidth: 1, borderRadius: 12, padding: 10, marginBottom: 8 },
+  thinkText: { marginTop: 8, fontSize: 13, lineHeight: 19 },
 });

@@ -3,17 +3,27 @@
     "name": "Mihenk",
     "slug": "mihenk",
     "scheme": "mihenk",
-    "version": "1.1.0",
+    "version": "1.9.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "automatic",
     "ios": {
-      "supportsTablet": true,
-      "bundleIdentifier": "ai.hkyazilim.app"
+      "supportsTablet": false,
+      "bundleIdentifier": "ai.hkyazilim.app",
+      "buildNumber": "3",
+      "infoPlist": {
+        "ITSAppUsesNonExemptEncryption": false,
+        "CFBundleDevelopmentRegion": "tr",
+        "CFBundleLocalizations": [
+          "tr"
+        ],
+        "NSSpeechRecognitionUsageDescription": "Söylediklerinizi yazıya çevirmek için konuşma tanımayı kullanır.",
+        "NSMicrophoneUsageDescription": "Sesle yazma ve sesli sohbette sizi duyabilmek için mikrofona erişir."
+      }
     },
     "android": {
       "package": "ai.hkyazilim.app",
-      "versionCode": 2,
+      "versionCode": 13,
       "adaptiveIcon": {
         "backgroundColor": "#111214",
         "foregroundImage": "./assets/android-icon-foreground.png",
@@ -22,6 +32,11 @@
       },
       "softwareKeyboardLayoutMode": "resize",
       "predictiveBackGestureEnabled": false,
+      "permissions": [
+        "android.permission.REQUEST_INSTALL_PACKAGES",
+        "android.permission.RECORD_AUDIO",
+        "android.permission.MODIFY_AUDIO_SETTINGS"
+      ],
       "blockedPermissions": [
         "android.permission.READ_MEDIA_VIDEO",
         "android.permission.READ_MEDIA_AUDIO",
@@ -35,7 +50,6 @@
     },
     "plugins": [
       "expo-sqlite",
-      "expo-secure-store",
       "expo-web-browser",
       [
         "expo-splash-screen",
@@ -49,7 +63,8 @@
         "expo-image-picker",
         {
           "photosPermission": "Sohbete görsel eklemek için fotoğraflarınıza erişim gerekir.",
-          "cameraPermission": "Sohbete fotoğraf eklemek için kamerayı kullanır."
+          "cameraPermission": "Sohbete fotoğraf eklemek için kamerayı kullanır.",
+          "microphonePermission": "Sesli sohbette sizi duyabilmek için mikrofona erişir."
         }
       ],
       "expo-font",
@@ -57,12 +72,20 @@
         "expo-audio",
         {
           "microphonePermission": "Sesli sohbette sizi duyabilmek için mikrofona erişir.",
-          "enableBackgroundRecording": false
+          "enableBackgroundRecording": false,
+          "enableBackgroundPlayback": false
         }
       ],
-      "expo-speech-recognition",
+      [
+        "expo-speech-recognition",
+        {
+          "microphonePermission": "Sesle yazma ve sesli sohbette sizi duyabilmek için mikrofona erişir.",
+          "speechRecognitionPermission": "Söylediklerinizi yazıya çevirmek için konuşma tanımayı kullanır."
+        }
+      ],
       "./plugins/withReleaseSigning",
-      "./plugins/withSelectionAccent"
+      "./plugins/withSelectionAccent",
+      "expo-asset"
     ]
   }
 }

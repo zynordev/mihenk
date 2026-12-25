@@ -13,6 +13,12 @@ fn var<T: std::str::FromStr>(k: &str, default: T) -> T {
 pub struct Config {
     pub listen: String,
     pub pdfium_dir: PathBuf,
+    /// Typst binary, its fonts and packages (PDF creation).
+    pub typst_dir: PathBuf,
+    /// Sandbox that draws the documents Magibu designs; empty = off.
+    pub atelier_url: String,
+    pub renders_per_hour: usize,
+    pub renders_per_day: usize,
     pub upstream: String,
     pub api_key: String,
     pub max_pages: u16,
@@ -36,6 +42,10 @@ impl Config {
         Self {
             listen: var("LISTEN", "127.0.0.1:8096".to_string()),
             pdfium_dir: PathBuf::from(var("PDFIUM_DIR", "/opt/mihenk-pdf/vendor/pdfium/lib".to_string())),
+            typst_dir: PathBuf::from(var("TYPST_DIR", "/opt/mihenk-pdf/vendor/typst".to_string())),
+            atelier_url: var("ATELIER_URL", "http://127.0.0.1:8098/".to_string()),
+            renders_per_hour: var("RENDERS_PER_HOUR", 60),
+            renders_per_day: var("RENDERS_PER_DAY", 200),
             upstream: var("MAGIBU_URL", "https://api.magibu.ai/v1".to_string()).trim_end_matches('/').to_string(),
             api_key: var("MAGIBU_API_KEY", String::new()),
             max_pages: var("MAX_PAGES", 20),

@@ -35,8 +35,10 @@ type Props = {
   stopAnswer: () => void;
 };
 
-// Ses düzeyi eşikleri (dBFS). Telefonlara göre değişebilir; konuşma başladıktan sonra 1,1 sn sessizlik = bitti.
-const SPEECH_DB = -38;
+// Konuşma eşiği (dBFS) ortam gürültüsüne göre ayarlanır: gürültü tabanının 12 dB üstü, bu sınırlar içinde.
+// Konuşma başladıktan sonra 1,1 sn sessizlik = bitti.
+const SPEECH_DB_MIN = -42;
+const SPEECH_DB_MAX = -22;
 const SILENCE_MS = 1100;
 const MAX_LISTEN_MS = 30000;
 const NO_SPEECH_MS = 9000;
@@ -70,13 +72,21 @@ export function VoiceMode({ visible, modelName, onClose, ask, stopAnswer }: Prop
   const [heard, setHeard] = useState('');
   const [reply, setReply] = useState('');
   const [error, setError] = useState<string | null>(null);
+  const [spoke, setSpoke] = useState(false);
 
   const level = useSharedValue(0);
   const phaseRef = useRef<Phase>('starting');
   const session = useRef(0); // her yeni tur/iptal bunu artırır; eski işlerin sonuçları yok sayılır
   const vad = useRef({ started: 0, spokeAt: 0, lastLoud: 0 });
-  // Telefonun kendi konuşma tanıması (anında, canlı metin). Kullanılamazsa sunucudaki Whisper'a düşeriz.
-  const native = useRef(true);
+  const noiseFloor = useRef<number | null>(null);
+  // Konuşmayı kendi sunucumuzdaki Kulak yazıya çevirir. Sunucuya ulaşılamazsa telefonun tanıyıcısına geçeriz.
+  const native = useRef(false);
+  const kulakFailed = useRef(false);
+  const [engine, setEngine] = useState<'kulak' | 'phone'>('kulak');
+  const pickEngine = (e: 'kulak' | 'phone') => {
+    native.current = e === 'phone';
+    setEngine(e);
+  };
   const finalSent = useRef(false);
 
   // Seslendirme sırası
@@ -110,6 +120,7 @@ export function VoiceMode({ visible, modelName, onClose, ask, stopAnswer }: Prop
   const startListening = useCallback(async () => {
     const my = ++session.current;
     setHeard('');
+    setSpoke(false);
     finalSent.current = false;
     vad.current = { started: Date.now(), spokeAt: 0, lastLoud: 0 };
     if (native.current) {
@@ -126,16 +137,23 @@ export function VoiceMode({ visible, modelName, onClose, ask, stopAnswer }: Prop
         go('listening');
         return;
       } catch {
-        native.current = false;
+        pickEngine('kulak');
       }
     }
+    // Hemen durum değiştiririz: yanıt biterken ikinci bir "yeniden dinle" çağrısı gelirse yok sayılsın
+    go('starting');
     try {
+      noiseFloor.current = null;
+      await recorder.stop().catch(() => {}); // yarım kalmış bir hazırlık varsa bırakır
+      if (my !== session.current) return;
       await setAudioModeAsync({ allowsRecording: true, playsInSilentMode: true, shouldPlayInBackground: false });
       await recorder.prepareToRecordAsync();
       if (my !== session.current) return;
       recorder.record();
+      vad.current.started = Date.now(); // yavaş açılan mikrofon bekleme süresinden yemesin
       go('listening');
     } catch {
+      if (my !== session.current) return;
       setError('Mikrofon başlatılamadı.');
       go('error');
     }
@@ -171,14 +189,20 @@ export function VoiceMode({ visible, modelName, onClose, ask, stopAnswer }: Prop
     if (playing.current) return;
     const item = audioQ.current.shift();
     if (!item) {
-      if (answerDone.current && !synthBusy.current && textQ.current.length === 0 && phaseRef.current === 'speaking') {
+      if (answerDone.current && !synthBusy.current && textQ.current.length === 0 && (phaseRef.current === 'speaking' || phaseRef.current === 'thinking')) {
         finishTurn();
       }
       return;
     }
     if (!item.uri) {
       // Seslendirilemeyen parça: metni hemen gösterip sıradakine geçeriz
-      reveal(item.text, 0);
+      if (phaseRef.current !== 'speaking') go('speaking');
+      if (revealTimer.current) {
+        clearInterval(revealTimer.current);
+        revealTimer.current = null;
+      }
+      spoken.current = spoken.current ? `${spoken.current} ${item.text}` : item.text;
+      setReply(spoken.current);
       playNext();
       return;
     }
@@ -260,7 +284,7 @@ export function VoiceMode({ visible, modelName, onClose, ask, stopAnswer }: Prop
     [ask, go, pump, playNext],
   );
 
-  /** Yedek yol: kaydı sunucudaki Whisper ile yazıya çevirir. */
+  /** Kaydı sunucudaki Kulak ile yazıya çevirir. */
   const endRecording = useCallback(async () => {
     const my = session.current;
     go('transcribing');
@@ -270,10 +294,18 @@ export function VoiceMode({ visible, modelName, onClose, ask, stopAnswer }: Prop
       if (!uri) throw new VoiceError('Kayıt bulunamadı.');
       const text = await transcribe(uri);
       if (my !== session.current) return;
+      kulakFailed.current = false;
       if (!text) return startListening();
       handleText(text);
     } catch (e) {
       if (my !== session.current) return;
+      if (!kulakFailed.current) {
+        // Bu tur kayboldu; telefonun tanıyıcısıyla yeniden dinleriz
+        kulakFailed.current = true;
+        pickEngine('phone');
+        startListening();
+        return;
+      }
       setError(e instanceof VoiceError ? e.message : 'Ses anlaşılamadı.');
       go('error');
     }
@@ -294,7 +326,10 @@ export function VoiceMode({ visible, modelName, onClose, ask, stopAnswer }: Prop
     if (!native.current || phaseRef.current !== 'listening' || finalSent.current) return;
     const text = e.results[0]?.transcript ?? '';
     if (text) {
-      if (!vad.current.spokeAt) vad.current.spokeAt = Date.now();
+      if (!vad.current.spokeAt) {
+        vad.current.spokeAt = Date.now();
+        setSpoke(true);
+      }
       setHeard(text);
     }
     if (e.isFinal) finishNative(text);
@@ -313,9 +348,12 @@ export function VoiceMode({ visible, modelName, onClose, ask, stopAnswer }: Prop
       return;
     }
     if (e.error === 'language-not-supported' || e.error === 'service-not-allowed') {
-      // Bu cihazda Türkçe tanıma yok: sunucuya geçelim
-      native.current = false;
-      startListening();
+      // Bu cihazda Türkçe tanıma yok: geriye yalnız sunucu kalır
+      pickEngine('kulak');
+      if (kulakFailed.current) {
+        setError('Ses sunucusuna ulaşılamıyor.');
+        go('error');
+      } else startListening();
       return;
     }
     setError(e.message || 'Konuşma tanınamadı.');
@@ -340,8 +378,13 @@ export function VoiceMode({ visible, modelName, onClose, ask, stopAnswer }: Prop
     const now = Date.now();
     const v = vad.current;
     level.set(withSpring(Math.max(0, Math.min(1, (db + 60) / 45)), springs.snap));
-    if (db > SPEECH_DB) {
-      if (!v.spokeAt) v.spokeAt = now;
+    if (db > -120) noiseFloor.current = noiseFloor.current == null ? db : Math.min(db, noiseFloor.current + 0.15);
+    const threshold = Math.max(SPEECH_DB_MIN, Math.min(SPEECH_DB_MAX, (noiseFloor.current ?? -60) + 12));
+    if (db > threshold) {
+      if (!v.spokeAt) {
+        v.spokeAt = now;
+        setSpoke(true);
+      }
       v.lastLoud = now;
     }
     const tooLong = now - v.started > MAX_LISTEN_MS;
@@ -355,7 +398,8 @@ export function VoiceMode({ visible, modelName, onClose, ask, stopAnswer }: Prop
       go('paused');
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [recState.metering, recState.isRecording]);
+    // Tam sessizlikte ses düzeyi hiç değişmez; süreye de bakarız ki sessizlik denetimi durmasın
+  }, [recState.metering, recState.durationMillis, recState.isRecording]);
 
   // --- Açılış / kapanış ---
   useEffect(() => {
@@ -365,6 +409,8 @@ export function VoiceMode({ visible, modelName, onClose, ask, stopAnswer }: Prop
       setError(null);
       setHeard('');
       setReply('');
+      kulakFailed.current = false;
+      pickEngine('kulak');
       go('starting');
       const perm = await ExpoSpeechRecognitionModule.requestPermissionsAsync().catch(() => AudioModule.requestRecordingPermissionsAsync());
       if (cancelled) return;
@@ -436,7 +482,7 @@ export function VoiceMode({ visible, modelName, onClose, ask, stopAnswer }: Prop
 
   const hint =
     phase === 'listening'
-      ? vad.current.spokeAt
+      ? spoke
         ? 'Bitirdiğinizde biraz susun ya da taşa dokunun'
         : 'Konuşmaya başlayın'
       : phase === 'speaking' || phase === 'thinking'
@@ -460,6 +506,10 @@ export function VoiceMode({ visible, modelName, onClose, ask, stopAnswer }: Prop
       <Animated.View style={[styles.root, { backgroundColor: t.bg, paddingTop: insets.top + 8, paddingBottom: insets.bottom + 16 }, modalStyle]}>
         <View style={styles.top}>
           <Text style={[styles.model, { color: t.muted }]}>{modelName} · Sesli sohbet</Text>
+          <View style={styles.engine}>
+            <Ionicons name={engine === 'kulak' ? 'ear-outline' : 'phone-portrait-outline'} size={14} color={t.muted} />
+            <Text style={[styles.engineText, { color: t.muted }]}>{engine === 'kulak' ? 'Dinleyen: Kulak' : 'Dinleyen: telefonun tanıyıcısı'}</Text>
+          </View>
         </View>
 
         <View style={styles.center}>
@@ -504,7 +554,9 @@ export function VoiceMode({ visible, modelName, onClose, ask, stopAnswer }: Prop
             <Ionicons name="close" size={28} color={t.accentText} />
           </PressableScale>
         </View>
-        <Text style={[styles.credit, { color: t.faint }]}>Ses yapay olarak üretilir · Ahenk (CC BY 4.0)</Text>
+        <Text style={[styles.credit, { color: t.faint }]}>
+          {engine === 'kulak' ? 'Konuşma tanıma: ufakzeka-kulak (ufak AI)\n' : ''}Ses yapay olarak üretilir · Ahenk (CC BY 4.0)
+        </Text>
       </Animated.View>
     </Modal>
   );
@@ -631,6 +683,8 @@ const styles = StyleSheet.create({
   root: { flex: 1, paddingHorizontal: 24 },
   top: { alignItems: 'center', paddingVertical: 10 },
   model: { fontSize: 14, fontFamily: fonts.sansMedium },
+  engine: { flexDirection: 'row', alignItems: 'center', gap: 5, marginTop: 6 },
+  engineText: { fontSize: 13, fontFamily: fonts.sans },
   center: { flex: 1, alignItems: 'center', justifyContent: 'center' },
   phase: { fontSize: 30, fontFamily: fonts.serif, marginTop: 6 },
   hint: { fontSize: 15, fontFamily: fonts.sans, marginTop: 8, textAlign: 'center', minHeight: 20 },

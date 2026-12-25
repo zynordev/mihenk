@@ -1,5 +1,5 @@
 import { useRef } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import { Platform, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import Animated, { useAnimatedStyle } from 'react-native-reanimated';
 import { Ionicons } from '@expo/vector-icons';
 import { fonts, useTheme } from '../theme';
@@ -53,7 +53,7 @@ export function PlusMenu({ visible, anchor, items, onPick, onClose, onExited }: 
   const maxHeight = Math.min(520, currentAnchor.maxH ?? height - currentAnchor.y - 120);
   return (
     <View style={StyleSheet.absoluteFill} pointerEvents={active ? 'box-none' : 'none'}>
-      <Pressable style={StyleSheet.absoluteFill} onPress={onClose} accessibilityLabel="Menüyü kapat" />
+      <Pressable style={[StyleSheet.absoluteFill, Platform.OS === 'web' && ({ cursor: 'default' } as object)]} onPress={onClose} accessibilityLabel="Menüyü kapat" />
       <Animated.View
         style={[
           styles.menu,
@@ -81,7 +81,7 @@ export function PlusMenu({ visible, anchor, items, onPick, onClose, onExited }: 
               onPress={() => onPick(it.key)}
               disabled={it.disabled}
               pressRetentionOffset={12}
-              style={({ pressed }) => [styles.item, pressed && { backgroundColor: t.hover }, it.disabled && { opacity: 0.45 }]}
+              style={({ pressed, hovered }: { pressed: boolean; hovered?: boolean }) => [styles.item, (pressed || hovered) && { backgroundColor: t.hover }, it.disabled && { opacity: 0.45 }]}
               accessibilityRole={it.checked !== undefined ? 'switch' : 'button'}
               accessibilityState={it.checked !== undefined ? { checked: it.checked } : { selected: !!it.selected, disabled: it.disabled }}
             >
@@ -122,8 +122,8 @@ const styles = StyleSheet.create({
     shadowOffset: { width: 0, height: 10 },
     elevation: 12,
   },
-  item: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 16, paddingVertical: 10 },
-  label: { fontSize: 16, fontFamily: fonts.sans, flexShrink: 1 },
+  item: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 16, paddingVertical: Platform.OS === 'web' ? 7 : 10 },
+  label: { fontSize: Platform.OS === 'web' ? 14.5 : 16, fontFamily: fonts.sans, flexShrink: 1 },
   row: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   sub: { fontSize: 12.5, fontFamily: fonts.sans, marginTop: 1 },
   badge: { fontSize: 11, fontFamily: fonts.sansMedium, borderRadius: 999, paddingHorizontal: 7, paddingVertical: 1, overflow: 'hidden' },

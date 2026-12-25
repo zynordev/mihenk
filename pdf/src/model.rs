@@ -103,9 +103,47 @@ pub struct Doc {
     /// Pages that had no usable text layer (sent to the model as pictures).
     pub scanned: Vec<u16>,
     pub warnings: Vec<String>,
+    /// What `page` counts in this document.
+    #[serde(default)]
+    pub unit: Unit,
+    /// "PDF", "Word belgesi", "Excel tablosu"… as told to the model and the user.
+    #[serde(default)]
+    pub source: String,
+    /// Data rows, for tables.
+    #[serde(default)]
+    pub rows: usize,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Unit {
+    Page,
+    Slide,
+    Sheet,
+    /// The format has no pages of its own (Word, text).
+    #[default]
+    None,
 }
 
 impl Doc {
+    /// Short size for people: "12 sayfa", "8 slayt", "3 sayfa · 1.240 satır", "2.300 kelime".
+    pub fn label(&self) -> String {
+        let n = |v: usize| {
+            let s = v.to_string();
+            s.as_bytes().rchunks(3).rev().map(|c| std::str::from_utf8(c).unwrap_or("")).collect::<Vec<_>>().join(".")
+        };
+        match self.unit {
+            Unit::Page => format!("{} sayfa", self.pages),
+            Unit::Slide => format!("{} slayt", self.pages),
+            Unit::Sheet if self.pages > 1 => format!("{} sayfa · {} satır", self.pages, n(self.rows)),
+            Unit::Sheet => format!("{} satır", n(self.rows)),
+            Unit::None => {
+                let words = self.blocks.iter().map(|b| b.text.split_whitespace().count() + if let BlockKind::Table { rows } = &b.kind { rows.iter().flatten().map(|c| c.split_whitespace().count()).sum() } else { 0 }).sum();
+                format!("{} kelime", n(words))
+            }
+        }
+    }
+
     pub fn image_bytes(&self) -> usize {
         self.images.iter().map(|i| i.img.bytes.len()).sum()
     }

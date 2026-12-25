@@ -1,0 +1,33 @@
+# v1.9.0 gibi bir etiket gönderilince denetimleri çalıştırır, web sürümünü GitHub Releases'a koyar.
+# Canlı sunucuya yayın buradan yapılmaz: sunucu anahtarı depoda tutulmaz.
+name: Sürüm
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+jobs:
+  denetim:
+    uses: ./.github/workflows/ci.yml
+
+  yayinla:
+    needs: denetim
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: mihenk-web
+          path: mihenk-web
+      - run: zip -qr "mihenk-web-$SURUM.zip" mihenk-web
+        env:
+          SURUM: ${{ github.ref_name }}
+      - run: gh release create "$SURUM" "mihenk-web-$SURUM.zip" --repo "$GITHUB_REPOSITORY" --title "Mihenk $SURUM" --generate-notes --verify-tag
+        env:
+          SURUM: ${{ github.ref_name }}
+          GH_TOKEN: ${{ github.token }}

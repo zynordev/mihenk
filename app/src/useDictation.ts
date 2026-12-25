@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AudioModule, RecordingPresets, setAudioModeAsync, useAudioRecorder } from 'expo-audio';
 import { ExpoSpeechRecognitionModule, useSpeechRecognitionEvent } from 'expo-speech-recognition';
+import { Platform } from 'react-native';
 import { transcribe } from './voice';
 
 /**
@@ -19,7 +20,8 @@ export function useDictation(opts: {
 }) {
   const [state, setState] = useState<DictationState>('idle');
   const stateRef = useRef<DictationState>('idle');
-  const native = useRef(true);
+  // Tarayıcının kendi tanıyıcısı sesi başka şirkete gönderir: web'de doğrudan kendi sunucumuz kullanılır
+  const native = useRef(Platform.OS !== 'web');
   const base = useRef(''); // dikte başlamadan önceki yazı + kesinleşen parçalar
   const recorder = useAudioRecorder(recordOptions);
   const o = useRef(opts);
@@ -46,16 +48,17 @@ export function useDictation(opts: {
 
   const start = useCallback(async () => {
     if (stateRef.current !== 'idle') return;
-    const perm = await ExpoSpeechRecognitionModule.requestPermissionsAsync().catch(() =>
+    const perm = await (native.current ? ExpoSpeechRecognitionModule.requestPermissionsAsync() : AudioModule.requestRecordingPermissionsAsync()).catch(() =>
       AudioModule.requestRecordingPermissionsAsync(),
     );
     if (!perm.granted) {
-      o.current.onError('Mikrofon izni verilmedi. Ayarlar > Uygulamalar > Mihenk > İzinler bölümünden açabilirsiniz.');
+      o.current.onError(Platform.OS === 'web' ? 'Mikrofon izni verilmedi. Adres çubuğundaki kilit simgesinden açabilirsiniz.' : 'Mikrofon izni verilmedi. Ayarlar > Uygulamalar > Mihenk > İzinler bölümünden açabilirsiniz.');
       return;
     }
     base.current = o.current.getText();
     if (native.current) {
       try {
+        mine.current = true;
         ExpoSpeechRecognitionModule.start({
           lang: 'tr-TR',
           interimResults: true,
@@ -66,6 +69,7 @@ export function useDictation(opts: {
         set('listening');
         return;
       } catch {
+        mine.current = false;
         native.current = false;
       }
     }
@@ -97,6 +101,7 @@ export function useDictation(opts: {
   /** Gönderirken: dinlemeyi sonucu beklemeden keser. */
   const cancel = useCallback(() => {
     if (stateRef.current === 'idle') return;
+    mine.current = false;
     if (native.current) ExpoSpeechRecognitionModule.abort();
     else recorder.stop().catch(() => {});
     set('idle');
@@ -107,9 +112,6 @@ export function useDictation(opts: {
 
   // Olaylar sesli sohbet ekranıyla ortaktır; yalnızca biz dinlerken işleriz.
   const mine = useRef(false);
-  useEffect(() => {
-    if (state === 'listening' && native.current) mine.current = true;
-  }, [state]);
 
   useSpeechRecognitionEvent('result', (e) => {
     if (!mine.current) return;

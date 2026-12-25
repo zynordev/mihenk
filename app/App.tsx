@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ComponentRef, type ReactNode } from 'react';
-import { AccessibilityInfo, FlatList, Keyboard, KeyboardAvoidingView, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { AccessibilityInfo, AppState, FlatList, Keyboard, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import Animated, { useAnimatedStyle } from 'react-native-reanimated';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -15,28 +15,35 @@ import { Newsreader_400Regular } from '@expo-google-fonts/newsreader/400Regular'
 import { Newsreader_500Medium } from '@expo-google-fonts/newsreader/500Medium';
 import { IBMPlexMono_400Regular } from '@expo-google-fonts/ibm-plex-mono/400Regular';
 import { Feather, Ionicons } from '@expo/vector-icons';
-import { File } from 'expo-file-system';
+import { secilen } from './src/dosya';
 import * as DocumentPicker from 'expo-document-picker';
-import { ApiError, getStatus, streamChat, uploadPdf, type DocRef, type HistoryTurn } from './src/api';
+import { ApiError, getStatus, quotaShare, type Quota, streamChat, uploadPdf, type DocRef, type HistoryTurn } from './src/api';
 import * as db from './src/db';
 import type { Conversation, Message } from './src/db';
-import { DEFAULT_MODEL, getModel, type ModelId } from './src/models';
+import { DEFAULT_MODEL, getModel, useModels, type ModelId } from './src/models';
+import { loadCatalog, refreshCatalog } from './src/katalog';
 import { fonts, resolveTheme, ThemeContext, useColorScheme, useTheme, type ThemePref } from './src/theme';
 import { MessageBubble } from './src/components/MessageBubble';
 import { Composer, type Attachment, type ComposerHandle } from './src/components/Composer';
-import { DrawerContent, SettingsSheet } from './src/components/Panels';
+import { SettingsSheet } from './src/components/Panels';
+import { DrawerContent } from './src/components/Kenar';
+import { WebOneriler } from './src/components/WebOneriler';
 import { Drawer } from './src/components/Drawer';
 import { BrandMark } from './src/components/BrandMark';
 import { VoiceMode, type AskHooks } from './src/components/VoiceMode';
 import { OverlayContext } from './src/components/Overlay';
 import { PressableScale, usePresence } from './src/components/Motion';
+import { Intro } from './src/components/Intro';
+import { UpdateSheet } from './src/components/UpdateSheet';
+import { uzunYanit } from './src/arkaplan';
+import { checkUpdate, clearDownloads, snooze, snoozed, type Update } from './src/update';
 
 SplashScreen.preventAutoHideAsync().catch(() => {});
 
 const SUGGESTIONS = [
   { icon: 'map-outline', text: 'Türkiye’nin en uzun 5 nehrini anlat' },
+  { icon: 'document-text-outline', text: 'Kısa bir kira sözleşmesi PDF hazırla' },
   { icon: 'mail-outline', text: 'Bu e-postayı daha resmî bir dille yeniden yaz:' },
-  { icon: 'code-slash-outline', text: 'Python’da bir listeyi tersine çevirmenin yolları' },
   { icon: 'partly-sunny-outline', text: 'Bugün İstanbul’da hava nasıl?' },
 ] as const;
 
@@ -47,6 +54,8 @@ function greeting() {
   if (h < 18) return 'İyi günler, nasıl yardımcı olabilirim?';
   return 'İyi akşamlar, neler konuşalım?';
 }
+
+const WEB = Platform.OS === 'web';
 
 export default function App() {
   const system = useColorScheme();
@@ -99,7 +108,8 @@ function toHistory(msgs: Message[]): HistoryTurn[] {
   for (let i = 0; i < msgs.length - 1; i++) {
     const a = msgs[i];
     const b = msgs[i + 1];
-    if (a.role === 'user' && b.role === 'assistant' && b.content && !b.error) {
+    // Bağlantısı yarıda kesilen yanıt da gider: kullanıcı onun devamını konuşuyor
+    if (a.role === 'user' && b.role === 'assistant' && b.content) {
       out.push({ prompt: a.content, response: b.content });
       i++;
     }
@@ -114,12 +124,13 @@ function ChatScreen({ themePref, onTheme }: { themePref: ThemePref; onTheme: (p:
   const [conversation, setConversation] = useState<Conversation | null>(null);
   const [messages, setMessages] = useState<Message[]>([]);
   const [conversations, setConversations] = useState<Conversation[]>([]);
+  useModels(); // liste sunucudan yenilenince ekran da yenilenir
   const [modelId, setModelId] = useState<ModelId>(DEFAULT_MODEL);
-  const [webSearch, setWebSearch] = useState(false);
+  const [webSearch, setWebSearch] = useState(WEB); // web'de açık gelir; kullanıcı kapatırsa hatırlanır
   const [thinking, setThinking] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [status, setStatus] = useState<string | null>(null);
-  const [usage, setUsage] = useState<{ remaining: number | null; dailyLimit: number | null }>({ remaining: null, dailyLimit: null });
+  const [quota, setQuota] = useState<number | null>(null); // Magibu'da bugün kalan pay, 0–1
   const [maxChars, setMaxChars] = useState(4000);
   const [sheet, setSheet] = useState<'none' | 'settings'>('none');
   const [drawerOpen, setDrawerOpen] = useState(false);
@@ -138,7 +149,17 @@ function ChatScreen({ themePref, onTheme }: { themePref: ThemePref; onTheme: (p:
   const deviceId = useRef<string>('');
   const abortRef = useRef<AbortController | null>(null);
   const composerRef = useRef<ComposerHandle>(null);
-  const model = getModel(modelId);
+  const conversationRef = useRef<Conversation | null>(conversation);
+  conversationRef.current = conversation;
+  const messagesRef = useRef<Message[]>(messages);
+  messagesRef.current = messages;
+  // Seçili model listeden kalkmış ya da kapatılmışsa varsayılana dönülür
+  const { width: ekranW } = useWindowDimensions();
+  const chosen = getModel(modelId);
+  const model = chosen.available ? chosen : getModel(DEFAULT_MODEL);
+  useEffect(() => {
+    if (model.id !== modelId) setModelId(model.id);
+  }, [model.id, modelId]);
 
   const lastToastRef = useRef<string | null>(toast);
   if (toast) lastToastRef.current = toast;
@@ -167,7 +188,7 @@ function ChatScreen({ themePref, onTheme }: { themePref: ThemePref; onTheme: (p:
     const i = messages.findIndex((x) => x.id === m.id);
     let prompt = '';
     for (let j = i - 1; j >= 0; j--) if (messages[j].role === 'user') { prompt = messages[j].content; break; }
-    const info = { ask: m.id === feedbackAskId && !m.comparisons?.length, model: m.model ?? conversation?.model ?? modelId, prompt };
+    const info = { ask: !WEB && m.id === feedbackAskId && !m.comparisons?.length, model: m.model ?? conversation?.model ?? modelId, prompt };
     // Aynı içerik için aynı nesne: mesaj balonları (memo) akış sırasında boşuna yeniden çizilmesin
     const key = `${info.ask}|${info.model}|${prompt}`;
     const prev = feedbackCache.current.get(m.id);
@@ -191,19 +212,73 @@ function ChatScreen({ themePref, onTheme }: { themePref: ThemePref; onTheme: (p:
     return () => clearTimeout(id);
   }, [toast]);
 
+  // İlk açılış tanıtımı ve yeni sürüm uyarısı (tanıtım açıkken uyarı bekler)
+  const [intro, setIntro] = useState(false);
+  const [introSeen, setIntroSeen] = useState(false);
+  const [consented, setConsented] = useState(false); // veriyi yapay zekâ hizmetlerine gönderme onayı
+  const [update, setUpdate] = useState<Update | null>(null);
+  const [updateOpen, setUpdateOpen] = useState(false);
+  const [updateNow, setUpdateNow] = useState(false); // Ayarlar'dan istendiyse sormadan indirmeye başlar
+  const lastCheck = useRef(0);
+  const lookForUpdate = useCallback(async () => {
+    if (Date.now() - lastCheck.current < 6 * 3600 * 1000) return;
+    lastCheck.current = Date.now();
+    try {
+      const u = await checkUpdate();
+      setUpdate(u);
+      if (!u) clearDownloads();
+      else if (!(await snoozed(u))) setUpdateOpen(true);
+    } catch {
+      lastCheck.current = 0; // internet yoksa bir sonraki açılışta yeniden denenir
+    }
+  }, []);
+  useEffect(() => {
+    Promise.all([db.getSetting('tanitim'), db.getSetting('onay')]).then(([seen, ok]) => {
+      setIntroSeen(seen === '1');
+      setConsented(ok === '1');
+      setIntro(seen !== '1' || ok !== '1');
+    });
+    lookForUpdate();
+    const sub = AppState.addEventListener('change', (st) => {
+      if (st !== 'active') return;
+      lookForUpdate();
+      refreshCatalog();
+    });
+    return () => sub.remove();
+  }, [lookForUpdate]);
+  const manualCheck = async () => {
+    try {
+      const u = await checkUpdate();
+      setUpdate(u);
+      setSheet('none');
+      if (u) {
+        setUpdateNow(true);
+        setUpdateOpen(true);
+      } else setToast('Mihenk güncel');
+    } catch {
+      setSheet('none');
+      setToast('Sürüm bilgisi alınamadı');
+    }
+  };
+
   const refreshConversations = useCallback(() => db.listConversations().then(setConversations), []);
 
   useEffect(() => {
     (async () => {
       deviceId.current = await db.getDeviceId();
+      await loadCatalog();
       const saved = await db.getSetting('model');
-      if (saved && getModel(saved).available) setModelId(saved as ModelId);
-      setWebSearch((await db.getSetting('web')) === '1');
+      const known = !saved || getModel(saved).available;
+      if (saved && known) setModelId(saved);
+      // Liste ilk kez iniyorsa kayıtlı seçim ancak o zaman tanınır
+      refreshCatalog().then(() => !known && getModel(saved).available && setModelId((m) => (m === DEFAULT_MODEL ? saved! : m)));
+      const w = await db.getSetting('web');
+      setWebSearch(w == null ? WEB : w === '1');
       setThinking((await db.getSetting('thinking')) === '1');
       refreshConversations();
       try {
         const s = await getStatus(deviceId.current);
-        setUsage({ remaining: s.remaining, dailyLimit: s.dailyLimit });
+        setQuota(quotaShare(s));
         if (s.maxInputChars) setMaxChars(s.maxInputChars);
       } catch {}
     })();
@@ -229,6 +304,12 @@ function ChatScreen({ themePref, onTheme }: { themePref: ThemePref; onTheme: (p:
   const newChat = useCallback(() => {
     abortRef.current?.abort();
     setFeedbackDoneInChat(false);
+    abortRef.current = null;
+    setBusyId(null);
+    setStatus(null);
+    feedbackCache.current.clear();
+    conversationRef.current = null;
+    messagesRef.current = [];
     setConversation(null);
     setMessages([]);
     setDoc(null);
@@ -238,8 +319,15 @@ function ChatScreen({ themePref, onTheme }: { themePref: ThemePref; onTheme: (p:
   const openChat = async (c: Conversation) => {
     abortRef.current?.abort();
     setFeedbackDoneInChat(false);
+    abortRef.current = null;
+    setBusyId(null);
+    setStatus(null);
+    feedbackCache.current.clear();
+    conversationRef.current = c;
     setConversation(c);
     const loaded = await db.getMessages(c.id);
+    if (conversationRef.current?.id !== c.id) return;
+    messagesRef.current = loaded;
     setMessages(loaded);
     setDoc(await db.getConversationDoc(c.id));
     if (getModel(c.model).available) setModelId(c.model as ModelId);
@@ -252,10 +340,17 @@ function ChatScreen({ themePref, onTheme }: { themePref: ThemePref; onTheme: (p:
 
   /** Asistan yanıtını üretir; userMsg zaten veritabanında olmalı. */
   const generate = async (conv: Conversation, prior: Message[], userMsg: Message, image?: string, hooks?: AskHooks, docId?: string) => {
+    const convModel = getModel(conv.model);
+    const effectiveWeb = convModel.supportsWebSearch && webSearch;
+    const effectiveThink = convModel.supportsThinking && thinking;
     const assistant: Message = { id: db.newId(), conversationId: conv.id, role: 'assistant', content: '', model: conv.model, createdAt: Date.now() + 1 };
-    setMessages([...prior, userMsg, assistant]);
+    const nextList = [...prior, userMsg, assistant];
+    if (conversationRef.current?.id === conv.id) {
+      messagesRef.current = nextList;
+      setMessages(nextList);
+    }
     setBusyId(assistant.id);
-    setStatus(webSearch ? 'Web’de aranıyor' : thinking ? 'Düşünüyor' : 'Yanıt hazırlanıyor');
+    setStatus(effectiveWeb ? 'Web’de aranıyor' : effectiveThink ? 'Düşünüyor' : 'Yanıt hazırlanıyor');
 
     const ac = new AbortController();
     abortRef.current = ac;
@@ -273,6 +368,7 @@ function ChatScreen({ themePref, onTheme }: { themePref: ThemePref; onTheme: (p:
       .catch(() => {});
 
     const render = (text: string) => {
+      if (conversationRef.current?.id !== conv.id) return;
       setMessages((ms) => ms.map((m) => (m.id === assistant.id ? { ...m, content: text, thinking: thought || null, sources } : m)));
     };
     const safeSlice = (src: string, len: number) => {
@@ -328,13 +424,14 @@ function ChatScreen({ themePref, onTheme }: { themePref: ThemePref; onTheme: (p:
       }
     };
 
+    const bitti = hooks ? null : uzunYanit(); // sesli sohbette yanıt zaten okunur
     let error: string | null = null;
     try {
       await streamChat(
-        { model: conv.model as ModelId, text: userMsg.content, history: toHistory(prior), webSearch, thinking, image, docId },
+        { model: conv.model as ModelId, text: userMsg.content, history: toHistory(prior), webSearch: effectiveWeb, thinking: effectiveThink, image, docId, pdf: !hooks },
         {
           // Sayaç Magibu içindir; işlemci modellerinin ayrı sınırı var
-          onStart: (d) => d.remaining != null && getModel(conv.model).backend === 'magibu' && setUsage({ remaining: d.remaining, dailyLimit: d.dailyLimit ?? null }),
+          onStart: (d) => d.remaining != null && convModel.backend === 'magibu' && setQuota(quotaShare(d)),
           onQueue: (p) => setStatus(`Sırada ${p}. kişisiniz`),
           onDoc: (d) => setStatus(d.partial ? 'Belgenin ilgili bölümleri okunuyor' : 'Belge okunuyor'),
           onSearch: (tool) => setStatus(tool || 'Web’de aranıyor'),
@@ -354,7 +451,7 @@ function ChatScreen({ themePref, onTheme }: { themePref: ThemePref; onTheme: (p:
             scheduleText();
           },
           // Sayaç Magibu içindir; işlemci modellerinin ayrı sınırı var
-          onDone: (d) => d.remaining != null && getModel(conv.model).backend === 'magibu' && setUsage({ remaining: d.remaining, dailyLimit: d.dailyLimit ?? null }),
+          onDone: (d) => d.remaining != null && convModel.backend === 'magibu' && setQuota(quotaShare(d)),
         },
         deviceId.current,
         ac.signal,
@@ -363,7 +460,7 @@ function ChatScreen({ themePref, onTheme }: { themePref: ThemePref; onTheme: (p:
       error = e instanceof ApiError ? e.message : 'Beklenmeyen bir hata oluştu.';
       // Sunucu PDF'i 1 saat kullanılmayınca siler: kaydı da bırakırız, kullanıcı yeniden ekler
       if (e instanceof ApiError && e.code === 'pdf_expired') {
-        setDoc(null);
+        if (conversationRef.current?.id === conv.id) setDoc(null);
         db.setConversationDoc(conv.id, null).catch(() => {});
       }
     }
@@ -385,34 +482,38 @@ function ChatScreen({ themePref, onTheme }: { themePref: ThemePref; onTheme: (p:
     if (!error) Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
 
     const final: Message = { ...assistant, content, thinking: thought || null, sources, error };
-    setMessages((ms) => ms.map((m) => (m.id === assistant.id ? final : m)));
+    if (conversationRef.current?.id === conv.id) {
+      setMessages((ms) => ms.map((m) => (m.id === assistant.id ? final : m)));
+    }
     await db.saveMessage(final);
+    bitti?.(ac.signal.aborted ? null : error ? 'hata' : /<pdf>/i.test(content) ? 'pdf' : 'yanit');
     await db.touchConversation(conv.id, conv.model);
     refreshConversations();
-    if (abortRef.current === ac) abortRef.current = null;
-    setBusyId(null);
-    setStatus(null);
+    if (abortRef.current === ac) {
+      abortRef.current = null;
+      setBusyId(null);
+      setStatus(null);
+    }
   };
 
   /** PDF yalnızca Magibu (görsel destekli) modelle kullanılır; işlemci modelleri belgeyi görmez. */
   const activeDoc = getModel(modelId).supportsImage ? doc : null;
 
-  const pickPdf = async () => {
+  const pickPdf = async (birakilan?: File) => {
     if (docProgress != null) return;
-    let tmp: File | null = null;
+    let src: ReturnType<typeof secilen> | null = null;
     try {
       // Seçici dosyayı önbelleğe kopyalar ve gerçek adını verir
-      const res = await DocumentPicker.getDocumentAsync({ type: 'application/pdf', copyToCacheDirectory: true, multiple: false });
-      if (res.canceled || !res.assets?.[0]) return;
-      const asset = res.assets[0];
-      const name = asset.name || 'belge.pdf';
-      tmp = new File(asset.uri);
-      const size = asset.size ?? tmp.size;
-      if (size > 20 * 1024 * 1024) return setToast('PDF en fazla 20 MB olabilir.');
+      const res = birakilan ? null : await DocumentPicker.getDocumentAsync({ type: '*/*', copyToCacheDirectory: true, multiple: false });
+      const asset = birakilan ? { name: birakilan.name, size: birakilan.size, file: birakilan, uri: '', lastModified: birakilan.lastModified } : res?.assets?.[0];
+      if (!asset) return;
+      const name = asset.name || 'belge';
+      const f = (src = secilen(asset));
+      const size = f.size;
+      if (size > 20 * 1024 * 1024) return setToast('Dosya en fazla 20 MB olabilir.');
       setDocProgress(0);
-      const src = tmp;
       const ref = await uploadPdf(
-        { name, size, upload: (u, o) => src.upload(u, o), arrayBuffer: () => src.arrayBuffer() },
+        { name, size, upload: f.upload, arrayBuffer: f.arrayBuffer },
         deviceId.current,
         (x) => setDocProgress(x),
       );
@@ -421,11 +522,9 @@ function ChatScreen({ themePref, onTheme }: { themePref: ThemePref; onTheme: (p:
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
     } catch (e) {
       if (!(e instanceof ApiError)) console.warn('pdf pick failed', String(e));
-      setToast(e instanceof ApiError ? e.message : 'PDF eklenemedi.');
+      setToast(e instanceof ApiError ? e.message : 'Dosya eklenemedi.');
     } finally {
-      try {
-        if (tmp?.exists) tmp.delete();
-      } catch {}
+      src?.sil();
       setDocProgress(null);
     }
   };
@@ -436,16 +535,25 @@ function ChatScreen({ themePref, onTheme }: { themePref: ThemePref; onTheme: (p:
   };
 
   const send = async (text: string, image?: Attachment, hooks?: AskHooks) => {
+    if (abortRef.current) return;
     const d = activeDoc;
     if (!text && d) text = 'Bu belgeyi özetle.';
+    if (!text && image) text = 'Bu görselde ne var? Soruysa çöz.';
     if (!text) return;
-    let conv = conversation;
+    if (WEB && !consented) {
+      setConsented(true); // bildirim yazma kutusunun altında duruyordu
+      db.setSetting('onay', '1');
+    }
+    let conv = conversationRef.current;
+    const prior = messagesRef.current;
     if (!conv) {
       conv = await db.createConversation(text.replace(/\s+/g, ' ').slice(0, 48), modelId);
+      conversationRef.current = conv;
       setConversation(conv);
       if (d) await db.setConversationDoc(conv.id, d);
     } else if (conv.model !== modelId) {
       conv = { ...conv, model: modelId };
+      conversationRef.current = conv;
       setConversation(conv);
     }
     const userMsg: Message = {
@@ -458,32 +566,43 @@ function ChatScreen({ themePref, onTheme }: { themePref: ThemePref; onTheme: (p:
       createdAt: Date.now(),
     };
     await db.saveMessage(userMsg);
-    await generate(conv, messages, userMsg, image?.dataUrl, hooks, d?.id);
+    await generate(conv, prior, userMsg, image?.dataUrl, hooks, d?.id);
   };
 
   const retry = async (assistantId: string) => {
-    if (!conversation || busyId) return;
-    const idx = messages.findIndex((m) => m.id === assistantId);
-    const userMsg = messages[idx - 1];
+    const conv = conversationRef.current;
+    const currentMsgs = messagesRef.current;
+    if (!conv || busyId || abortRef.current) return;
+    const idx = currentMsgs.findIndex((m) => m.id === assistantId);
+    const userMsg = currentMsgs[idx - 1];
     if (idx < 1 || userMsg?.role !== 'user') return;
     await db.deleteMessage(assistantId);
     // Görseller yeniden gönderilmez; yeniden oluşturma yalnızca metinle yapılır.
-    await generate({ ...conversation, model: modelId }, messages.slice(0, idx - 1), userMsg, undefined, undefined, userMsg.docName ? activeDoc?.id : undefined);
+    await generate({ ...conv, model: modelId }, currentMsgs.slice(0, idx - 1), userMsg, undefined, undefined, userMsg.docName ? activeDoc?.id : undefined);
   };
+  const retryRef = useRef(retry);
+  retryRef.current = retry;
+  const onRetry = useCallback((id: string) => {
+    retryRef.current(id);
+  }, []);
 
   /** Mihenk: aynı soruyu, aynı geçmişle başka bir modele sorar; cevap ilkinin altında durur. */
   const compare = async (messageId: string, target: ModelId) => {
-    const idx = messages.findIndex((m) => m.id === messageId);
-    const userMsg = messages[idx - 1];
-    if (busyId || idx < 1 || userMsg?.role !== 'user') return;
-    const others = (messages[idx].comparisons ?? []).filter((c) => c.model !== target);
+    const currentMsgs = messagesRef.current;
+    const convId = conversationRef.current?.id;
+    const idx = currentMsgs.findIndex((m) => m.id === messageId);
+    const userMsg = currentMsgs[idx - 1];
+    if (busyId || abortRef.current || idx < 1 || userMsg?.role !== 'user') return;
+    const others = (currentMsgs[idx].comparisons ?? []).filter((c) => c.model !== target);
     const id = db.newId();
     let content = '';
+    let thought = '';
     let error: string | null = null;
     let timer: ReturnType<typeof setTimeout> | null = null;
-    const list = (): db.Comparison[] => [...others, { id, model: target, content, error }];
+    const list = (): db.Comparison[] => [...others, { id, model: target, content, thinking: thought || null, error }];
     const flush = () => {
       timer = null;
+      if (conversationRef.current?.id !== convId) return;
       setMessages((ms) => ms.map((m) => (m.id === messageId ? { ...m, comparisons: list() } : m)));
     };
     const ac = new AbortController();
@@ -491,17 +610,23 @@ function ChatScreen({ themePref, onTheme }: { themePref: ThemePref; onTheme: (p:
     setBusyId(id);
     setStatus('Yanıt hazırlanıyor');
     flush();
-    const onUsage = (d: { remaining?: number; dailyLimit?: number }) => {
-      if (d.remaining != null && getModel(target).backend === 'magibu') setUsage({ remaining: d.remaining, dailyLimit: d.dailyLimit ?? null });
+    const bitti = uzunYanit();
+    const onUsage = (d: Quota) => {
+      if (d.remaining != null && getModel(target).backend === 'magibu') setQuota(quotaShare(d));
     };
     try {
       // Karşılaştırma cevabı modelin kendi bilgisiyle yazılır: web araması ve düşünme kapalı
       await streamChat(
-        { model: target, text: userMsg.content, history: toHistory(messages.slice(0, idx - 1)), webSearch: false, thinking: false },
+        { model: target, text: userMsg.content, history: toHistory(currentMsgs.slice(0, idx - 1)), webSearch: false, thinking: false },
         {
           onStart: onUsage,
           onDone: onUsage,
           onQueue: (n) => setStatus(`Sırada ${n}. kişisiniz`),
+          onThinking: (x) => {
+            thought += x;
+            setStatus('Düşünüyor');
+            if (!timer) timer = setTimeout(flush, 50);
+          },
           onToken: (x) => {
             content += x;
             if (!timer) timer = setTimeout(flush, 50);
@@ -518,6 +643,7 @@ function ChatScreen({ themePref, onTheme }: { themePref: ThemePref; onTheme: (p:
     flush();
     if (!error) Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
     await db.saveComparisons(messageId, list()).catch(() => {});
+    bitti(ac.signal.aborted ? null : error ? 'hata' : 'yanit');
     // Bu sırada yeni bir yanıt başladıysa onun durumuna dokunmayız
     if (abortRef.current === ac) {
       abortRef.current = null;
@@ -552,6 +678,7 @@ function ChatScreen({ themePref, onTheme }: { themePref: ThemePref; onTheme: (p:
             if (c.id === conversation?.id) newChat();
             refreshConversations();
           }}
+          {...(WEB ? { quota } : null)}
           onSettings={() => {
             setDrawerOpen(false);
             setSheet('settings');
@@ -559,7 +686,8 @@ function ChatScreen({ themePref, onTheme }: { themePref: ThemePref; onTheme: (p:
         />
       }
     >
-      <View style={[styles.header, { paddingTop: insets.top + 4 }]}>
+      <View style={[styles.header, { paddingTop: insets.top + 4 }, WEB && { height: 52, paddingTop: 0, paddingBottom: 0, paddingLeft: 56, paddingRight: 14 }]}>
+        {WEB ? null : (
         <PressableScale
           onPress={() => {
             Keyboard.dismiss();
@@ -572,8 +700,9 @@ function ChatScreen({ themePref, onTheme }: { themePref: ThemePref; onTheme: (p:
         >
           <Ionicons name="reorder-two-outline" size={28} color={t.text} />
         </PressableScale>
+        )}
         {!empty ? (
-          <Text numberOfLines={1} style={[styles.headerTitle, { color: t.text }]}>
+          <Text numberOfLines={1} style={[styles.headerTitle, { color: t.text }, WEB && { textAlign: 'left', fontSize: 15 }]}>
             {conversation?.title ?? ''}
           </Text>
         ) : (
@@ -584,7 +713,7 @@ function ChatScreen({ themePref, onTheme }: { themePref: ThemePref; onTheme: (p:
           disabled={empty}
           hitSlop={6}
           activeScale={0.94}
-          style={({ pressed }) => [styles.headerBtn, { opacity: empty ? 0 : 1 }, pressed && { backgroundColor: t.hover }]}
+          style={({ pressed }) => [styles.headerBtn, WEB && ekranW >= 900 && { display: 'none' as const }, { opacity: empty ? 0 : 1 }, pressed && { backgroundColor: t.hover }]}
           accessibilityLabel="Yeni sohbet"
         >
           <Feather name="edit" size={20} color={t.text} />
@@ -598,14 +727,14 @@ function ChatScreen({ themePref, onTheme }: { themePref: ThemePref; onTheme: (p:
               <ScrollView
                 key="empty"
                 style={{ flex: 1 }}
-                contentContainerStyle={[styles.empty, keyboardOpen && styles.emptyKb]}
+                contentContainerStyle={[styles.empty, keyboardOpen && styles.emptyKb, WEB && styles.webBas]}
                 keyboardShouldPersistTaps="handled"
                 showsVerticalScrollIndicator={false}
                 bounces={false}
               >
-                <BrandMark size={keyboardOpen ? 40 : 52} />
-                <Text style={[styles.hello, { color: t.text }, keyboardOpen && { fontSize: 24, lineHeight: 31 }]}>{hello}</Text>
-                {suggestionsMounted ? (
+                <BrandMark size={WEB ? 38 : keyboardOpen ? 40 : 52} />
+                <Text style={[styles.hello, { color: t.text }, keyboardOpen && { fontSize: 24, lineHeight: 31 }, WEB && { fontSize: ekranW < 600 ? 27 : 38, lineHeight: ekranW < 600 ? 34 : 48, letterSpacing: -0.8 }]}>{hello}</Text>
+                {suggestionsMounted && !WEB ? (
                   <Animated.View
                     pointerEvents={!keyboardOpen ? 'auto' : 'none'}
                     style={[styles.suggestions, suggestionsStyle]}
@@ -654,12 +783,13 @@ function ChatScreen({ themePref, onTheme }: { themePref: ThemePref; onTheme: (p:
                     message={item}
                     streaming={item.id === busyId}
                     status={item.id === busyId || comparing ? status : null}
-                    onRetry={item.role === 'assistant' && item.id === lastAssistantId && !busyId ? () => retry(item.id) : undefined}
+                    onRetry={item.role === 'assistant' && item.id === lastAssistantId && !busyId ? onRetry : undefined}
                     feedback={item.role === 'assistant' && !item.error && item.id !== busyId ? feedbackFor(item) : undefined}
                     onFeedbackInteracted={onFeedbackInteracted}
                     onCompare={comparable ? onCompare : undefined}
                     compareDisabled={!!busyId}
                     compareBusyId={comparing ? busyId : null}
+                    question={question?.content}
                   />
                   );
                 }}
@@ -675,12 +805,12 @@ function ChatScreen({ themePref, onTheme }: { themePref: ThemePref; onTheme: (p:
               </Animated.View>
             ) : null}
 
-            <View style={{ paddingBottom: keyboardOpen ? 2 : Math.max(insets.bottom, 6) }}>
+            <View style={[styles.kolon, { paddingBottom: keyboardOpen ? 2 : Math.max(insets.bottom, 6) }]}>
               <Composer
                 ref={composerRef}
                 model={model}
                 busy={!!busyId}
-                maxChars={maxChars}
+                maxChars={model.backend === 'cpu' ? Math.min(maxChars, 2000) : maxChars}
                 webSearch={webSearch}
                 thinking={thinking}
                 onToggleWeb={toggleWeb}
@@ -689,7 +819,8 @@ function ChatScreen({ themePref, onTheme }: { themePref: ThemePref; onTheme: (p:
                 onSend={send}
                 doc={doc}
                 docProgress={docProgress}
-                onPickPdf={pickPdf}
+                onPickPdf={() => pickPdf()}
+                onDropFile={pickPdf}
                 onClearDoc={clearDoc}
                 onStop={stop}
                 onError={setToast}
@@ -698,10 +829,21 @@ function ChatScreen({ themePref, onTheme }: { themePref: ThemePref; onTheme: (p:
                   setVoiceOpen(true);
                 }}
               />
-              {!keyboardOpen ? (
+              {!keyboardOpen && !(WEB && empty) ? (
                 <Text style={[styles.disclaimer, { color: t.faint }]}>Yapay zekâ hata yapabilir. Önemli bilgileri doğrulayın.</Text>
               ) : null}
             </View>
+            {WEB && empty ? (
+              <WebOneriler
+                onaylandi={consented}
+                disabled={!model.available || !!busyId}
+                onPick={(metin, gonder) => {
+                  if (gonder) return void send(metin);
+                  composerRef.current?.setText(metin);
+                  composerRef.current?.focus();
+                }}
+              />
+            ) : null}
             {/* Ekran içi katman: + menüsü ve model paneli burada, klavyenin hemen üstünde açılır */}
             <View ref={hostRef} style={StyleSheet.absoluteFill} pointerEvents="box-none" collapsable={false}>
               {overlayNode}
@@ -726,14 +868,41 @@ function ChatScreen({ themePref, onTheme }: { themePref: ThemePref; onTheme: (p:
         visible={sheet === 'settings'}
         themePref={themePref}
         onTheme={onTheme}
-        remaining={usage.remaining}
-        dailyLimit={usage.dailyLimit}
+        quota={quota}
         onDeleteAll={async () => {
           await db.deleteAllConversations();
           newChat();
           refreshConversations();
         }}
+        updateAvailable={update?.version ?? null}
+        onCheckUpdate={manualCheck}
+        onShowIntro={() => {
+          setSheet('none');
+          setIntro(true);
+        }}
         onClose={() => setSheet('none')}
+      />
+      <UpdateSheet
+        update={update}
+        visible={updateOpen && !intro && !voiceOpen}
+        autoStart={updateNow}
+        onLater={() => {
+          setUpdateOpen(false);
+          setUpdateNow(false);
+          if (update) snooze(update);
+        }}
+      />
+      <Intro
+        visible={intro}
+        consented={consented}
+        consentOnly={introSeen && !consented}
+        onDone={() => {
+          setIntro(false);
+          setIntroSeen(true);
+          setConsented(true);
+          db.setSetting('tanitim', '1');
+          db.setSetting('onay', '1');
+        }}
       />
     </Drawer>
   );
@@ -744,8 +913,11 @@ const styles = StyleSheet.create({
   headerBtn: { width: 42, height: 42, borderRadius: 21, alignItems: 'center', justifyContent: 'center' },
   headerTitle: { flex: 1, textAlign: 'center', fontSize: 16.5, lineHeight: 22, fontFamily: fonts.sansSemi, letterSpacing: -0.1 },
   // inverted liste: Android scale:-1 ve iOS scaleY:-1 nedeniyle justifyContent:'flex-end' kisa sohbeti ustten baslatir.
-  list: { flexGrow: 1, justifyContent: 'flex-end', paddingHorizontal: 20, paddingTop: 10, paddingBottom: 18 },
-  empty: { flexGrow: 1, justifyContent: 'center', alignItems: 'center', paddingHorizontal: 24, paddingVertical: 16, gap: 16 },
+  list: { ...(Platform.OS === 'web' ? { width: '100%', maxWidth: 768, alignSelf: 'center' } : null), flexGrow: 1, justifyContent: 'flex-end', paddingHorizontal: 20, paddingTop: 10, paddingBottom: 18 },
+  /** Tarayıcıda geniş ekranda satırlar uzamasın */
+  kolon: Platform.OS === 'web' ? { width: '100%', maxWidth: 768, alignSelf: 'center' } : {},
+  webBas: { justifyContent: 'center', flexDirection: 'row', flexWrap: 'wrap', alignContent: 'flex-end', gap: 14, paddingBottom: 26 },
+  empty: { ...(Platform.OS === 'web' ? { width: '100%', maxWidth: 768, alignSelf: 'center' } : null), flexGrow: 1, justifyContent: 'center', alignItems: 'center', paddingHorizontal: 24, paddingVertical: 16, gap: 16 },
   emptyKb: { paddingVertical: 12, gap: 12 },
   hello: { fontSize: 29, lineHeight: 37, textAlign: 'center', fontFamily: fonts.serif, letterSpacing: -0.3 },
   suggestions: { alignSelf: 'stretch', gap: 8, marginTop: 14 },

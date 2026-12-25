@@ -1,6 +1,7 @@
 # mihenk-pdf
 
-PDF'i sunucuda okuyup soruyla ilgili bölümleri dil modeline ileten Rust servisi.
+Belgeleri sunucuda okuyup soruyla ilgili bölümleri dil modeline ileten ve yanıtı PDF yapan Rust servisi.
+PDF dışında Word, Excel, sunum, CSV, RTF, OpenDocument, HTML ve düz metin okur.
 
 - Metin, başlık, tablo ve iki sütunlu düzeni çıkarır; tekrar eden üst ve alt bilgileri atar.
 - Belge bütçeye sığmazsa BM25 ile soruyla ilgili bölümleri seçer. Türkçe ekler için kök eşlemesi vardır.
@@ -12,6 +13,9 @@ PDF'i sunucuda okuyup soruyla ilgili bölümleri dil modeline ileten Rust servis
 
 [bblanchon/pdfium-binaries](https://github.com/bblanchon/pdfium-binaries) `chromium/8218` sürümünden
 işletim sisteminize uygun paketi `vendor/pdfium` içine açın.
+
+PDF oluşturmak için `vendor/typst` içine [Typst](https://github.com/typst/typst) 0.15, `fonts/` (Barlow, IBM Plex Mono, Noto)
+ve `packages/preview` altına `cmarker` ile `mitex` paketlerini koyun (`TYPST_DIR`).
 
 ```bash
 cargo test
@@ -25,6 +29,7 @@ MAGIBU_API_KEY=... ./target/release/mihenk-pdf serve             # 127.0.0.1:809
 
 - `POST /v1/docs`: gövde ham PDF, `X-File-Name` başlığı isteğe bağlı. Yanıtta `id` döner.
 - `POST /v1/chat/completions`: OpenAI biçimi. `X-Mihenk-Doc: <id>` verilirse belge soruya eklenir.
+- `POST /v1/render`: Markdown ya da modelin HTML tasarımı → PDF. `preview: true` sayfa görüntülerini de döner. HTML tasarımı [`atolye/`](../atolye) çizer (`ATELIER_URL`, boşsa kapalı).
 
 Servisin kendi kimlik doğrulaması yoktur ve istemci IP'sini vekil sunucu başlıklarından okur.
 `127.0.0.1` dışında dinletmeyin; önüne bu başlıkları kendisi yazan bir vekil sunucu koyun.
