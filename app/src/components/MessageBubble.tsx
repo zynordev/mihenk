@@ -1,5 +1,5 @@
 import { memo, useState } from 'react';
-import { Image, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Platform, Image, Pressable, StyleSheet, Text, View } from 'react-native';
 import Markdown from 'react-native-markdown-display';
 import * as Clipboard from 'expo-clipboard';
 import * as Haptics from 'expo-haptics';
@@ -11,8 +11,12 @@ import { BrandMark } from './BrandMark';
 import { Feedback, type FeedbackInfo } from './Feedback';
 import { mdStyles } from './mdStyles';
 import { CompareButton, ComparisonCard, ModelLabel } from './Compare';
-import type { ModelId } from '../models';
+import { getModel, useModels, type ModelId } from '../models';
+import { PdfCard, usePdfViewer } from './PdfCard';
+import { splitPdf } from '../pdf';
 import { ease, fonts, useTheme } from '../theme';
+
+const WEB = Platform.OS === 'web';
 
 type Props = {
   message: Message;
@@ -24,14 +28,23 @@ type Props = {
   /** Verilirse cevabın altında "… ile karşılaştır" düğmesi çıkar */
   onCompare?: (messageId: string, model: ModelId) => void;
   compareDisabled?: boolean;
+  /** Yanıtın sorusu (PDF başlığı için) */
+  question?: string;
   /** Şu an yazılan karşılaştırma cevabının kimliği */
   compareBusyId?: string | null;
 };
 
-function MessageBubbleImpl({ message, streaming, status, onRetry, feedback, onCompare, compareDisabled, compareBusyId }: Props) {
+function MessageBubbleImpl({ message, streaming, status, onRetry, feedback, onCompare, compareDisabled, compareBusyId, question }: Props) {
   const t = useTheme();
   const [showThinking, setShowThinking] = useState(false);
   const [copied, setCopied] = useState(false);
+
+  const { text, doc, writing } = splitPdf(message.role === 'assistant' ? message.content : '');
+  const pdfSource =
+    message.role === 'assistant' && message.content
+      ? { content: doc || message.content, prompt: question, model: message.model ? getModel(message.model).name : undefined, sources: message.sources }
+      : null;
+  const pdfView = usePdfViewer(pdfSource);
 
   const openLink = (url: string) => {
     WebBrowser.openBrowserAsync(url).catch(() => {});
@@ -39,7 +52,7 @@ function MessageBubbleImpl({ message, streaming, status, onRetry, feedback, onCo
   };
 
   const copy = async () => {
-    await Clipboard.setStringAsync(message.content);
+    await Clipboard.setStringAsync(message.content.replace(/<\/?pdf>\s*/gi, '').trim());
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
     setCopied(true);
     setTimeout(() => setCopied(false), 1500);
@@ -49,12 +62,18 @@ function MessageBubbleImpl({ message, streaming, status, onRetry, feedback, onCo
     <>
       <Pressable onPress={copy} hitSlop={8} style={styles.inline} accessibilityLabel="Kopyala">
         <Ionicons name={copied ? 'checkmark' : 'copy-outline'} size={16} color={t.muted} />
-        <Text style={[styles.small, { color: t.muted }]}>{copied ? 'Kopyalandı' : 'Kopyala'}</Text>
+        {WEB ? null : <Text style={[styles.small, { color: t.muted }]}>{copied ? 'Kopyalandı' : 'Kopyala'}</Text>}
       </Pressable>
+      {!doc && message.role === 'assistant' ? (
+        <Pressable onPress={pdfView.show} hitSlop={8} style={styles.inline} accessibilityLabel="PDF olarak görüntüle">
+          <Ionicons name="document-text-outline" size={16} color={t.muted} />
+          {WEB ? null : <Text style={[styles.small, { color: t.muted }]}>PDF</Text>}
+        </Pressable>
+      ) : null}
       {onRetry ? (
         <Pressable onPress={onRetry} hitSlop={8} style={styles.inline} accessibilityLabel="Yeniden oluştur">
           <Ionicons name="refresh" size={16} color={t.muted} />
-          <Text style={[styles.small, { color: t.muted }]}>Yeniden</Text>
+          {WEB ? null : <Text style={[styles.small, { color: t.muted }]}>Yeniden</Text>}
         </Pressable>
       ) : null}
     </>
@@ -102,10 +121,16 @@ function MessageBubbleImpl({ message, streaming, status, onRetry, feedback, onCo
       ) : null}
 
       {message.comparisons?.length && feedback ? <ModelLabel model={feedback.model} /> : null}
-      {message.content ? (
+      {text ? (
         <Markdown style={mdStyles(t)} onLinkPress={openLink}>
-          {message.content}
+          {text}
         </Markdown>
+      ) : null}
+      {streaming && writing ? (
+        <View style={[styles.inline, { paddingVertical: 6 }]}>
+          <BrandMark size={22} pulse />
+          <Text style={[styles.small, { color: t.muted }]}>PDF yazılıyor…</Text>
+        </View>
       ) : null}
 
       {message.sources && message.sources.length > 0 ? (
@@ -125,6 +150,9 @@ function MessageBubbleImpl({ message, streaming, status, onRetry, feedback, onCo
         </View>
       ) : null}
 
+      {!streaming && doc && pdfSource ? <PdfCard source={pdfSource} onPress={pdfView.show} /> : null}
+      {pdfView.viewer}
+
       {message.error ? (
         <View style={[styles.errorBox, { borderColor: t.danger }]}>
           <Text style={{ color: t.danger, flex: 1 }}>{message.error}</Text>
@@ -135,6 +163,9 @@ function MessageBubbleImpl({ message, streaming, status, onRetry, feedback, onCo
           ) : null}
         </View>
       ) : null}
+
+      {/* Karşılaştırma varken adı zaten üstte yazar */}
+      {!streaming && message.content && message.model && !message.comparisons?.length ? <WrittenBy model={message.model} /> : null}
 
       {!streaming && message.content ? (
         feedback ? (
@@ -159,10 +190,22 @@ function MessageBubbleImpl({ message, streaming, status, onRetry, feedback, onCo
   );
 }
 
+/** Cevabı hangi modelin yazdığı. Model kaydı olmayan eski cevaplarda gösterilmez. */
+function WrittenBy({ model }: { model: string }) {
+  const t = useTheme();
+  useModels();
+  const m = getModel(model);
+  return (
+    <Text numberOfLines={1} accessibilityLabel={`Yanıtlayan model: ${m.name}`} style={[styles.writtenBy, { color: t.muted }]}>
+      {[m.name, m.size].filter(Boolean).join(' · ')}
+    </Text>
+  );
+}
+
 export const MessageBubble = memo(MessageBubbleImpl);
 
 const styles = StyleSheet.create({
-  userRow: { alignItems: 'flex-end', marginVertical: 6, gap: 6 },
+  userRow: { ...(WEB ? { marginTop: 18 } : null), alignItems: 'flex-end', marginVertical: 6, gap: 6 },
   userBubble: { maxWidth: '85%', borderRadius: 22, borderBottomRightRadius: 8, paddingHorizontal: 16, paddingVertical: 11 },
   userImage: { width: 180, height: 180, borderRadius: 14 },
   userDoc: { flexDirection: 'row', alignItems: 'center', gap: 4, maxWidth: '80%' },
@@ -175,4 +218,5 @@ const styles = StyleSheet.create({
   sourceChip: { borderWidth: 1, borderRadius: 999, paddingHorizontal: 10, paddingVertical: 5 },
   errorBox: { flexDirection: 'row', alignItems: 'center', gap: 10, borderWidth: 1, borderRadius: 12, padding: 10, marginTop: 4 },
   actions: { flexDirection: 'row', gap: 18, marginTop: 2 },
+  writtenBy: { fontSize: 12.5, fontFamily: fonts.sans, marginTop: 2, marginBottom: 8 },
 });

@@ -1,5 +1,5 @@
 import { fetch } from 'expo/fetch';
-import { Directory, File, Paths } from 'expo-file-system';
+import { kayitOku, sesIndir } from './dosya';
 import { VOICE_BASE } from './config';
 
 export class VoiceError extends Error {}
@@ -29,23 +29,15 @@ async function postJson<T>(path: string, body: unknown, signal?: AbortSignal): P
 
 /** Kaydı yazıya çevirir. */
 export async function transcribe(uri: string, signal?: AbortSignal): Promise<string> {
-  const audio = await new File(uri).base64();
-  const ext = uri.match(/\.[a-z0-9]{2,5}$/i)?.[0] ?? '.m4a';
+  const { audio, ext } = await kayitOku(uri);
   const r = await postJson<{ text: string }>('/stt64', { audio, ext }, signal);
   return r.text.trim();
 }
 
-let clipNo = 0;
-const clipDir = new Directory(Paths.cache, 'ses');
-
 /** Metni seslendirir: MP3'ü tek istekte indirir, çalınabilir yerel dosya adresini döner. */
 export async function synthesize(text: string): Promise<string> {
   try {
-    if (!clipDir.exists) clipDir.create({ idempotent: true });
-    const dest = new File(clipDir, `c${++clipNo % 16}.mp3`);
-    const url = `${VOICE_BASE}/say.mp3?text=${encodeURIComponent(text)}`;
-    const out = await File.downloadFileAsync(url, dest, { idempotent: true });
-    return out.uri;
+    return await sesIndir(`${VOICE_BASE}/say.mp3?text=${encodeURIComponent(text)}`);
   } catch {
     throw new VoiceError('Ses üretilemedi.');
   }

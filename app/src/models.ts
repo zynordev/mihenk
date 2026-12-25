@@ -1,12 +1,8 @@
-export type ModelId =
-  | 'magibu-melez'
-  | 'kivilcim-bilge-9b'
-  | 'tigin-9b'
-  | 'ersa-bilge-9b'
-  | 'cisimcik-4b'
-  | 'vorn-3b'
-  | 'kumru-2b'
-  | 'bilge-gemma3-27b-it';
+import { useSyncExternalStore } from 'react';
+import { Platform } from 'react-native';
+
+/** Model kimlikleri sunucudaki listeden gelir */
+export type ModelId = string;
 
 /** magibu: Magibu'nun GPU sunucusu (site API'si) · cpu: bizim sunucudaki CPU modelleri */
 export type Backend = 'magibu' | 'cpu';
@@ -34,6 +30,11 @@ export type ModelInfo = {
   group: string;
 };
 
+/**
+ * Uygulamadaki bütün modeller. Liste sunucudan gelir (LLM_BASE/katalog) ve son hâli cihazda saklanır:
+ * model eklemek ya da kapatmak için yeni APK gerekmez. Burada yalnız varsayılan model yazılıdır; liste
+ * hiç alınamadıysa (ilk açılış, internet yok) uygulama onunla açılır.
+ */
 export const MODELS: ModelInfo[] = [
   {
     id: 'magibu-melez',
@@ -50,120 +51,61 @@ export const MODELS: ModelInfo[] = [
     url: 'https://huggingface.co/alibayram/magibu-melez',
     group: 'Hızlı · ekran kartında',
   },
-  {
-    id: 'tigin-9b',
-    name: 'Tigin-9B-Instruct',
-    maker: 'OrkhonAI',
-    size: '9B',
-    description: 'Bilge-9B-Base üzerine eğitilmiş Türkçe sohbet modeli.',
-    backend: 'cpu',
-    available: true,
-    supportsImage: false,
-    supportsWebSearch: false,
-    supportsThinking: false,
-    license: 'Bilge Topluluk Lisansı 1.0',
-    url: 'https://huggingface.co/OrkhonAI/Tigin-9B-Instruct',
-    builtWithBilge: true,
-    group: 'Deneysel · işlemcide',
-  },
-  {
-    id: 'kivilcim-bilge-9b',
-    name: 'Kıvılcım-Bilge-9B-Instruct-TR',
-    maker: 'merterbak',
-    size: '9B',
-    description: 'Bilge-9B-Base üzerine eğitilmiş Türkçe talimat modeli.',
-    backend: 'cpu',
-    available: true,
-    supportsImage: false,
-    supportsWebSearch: false,
-    supportsThinking: false,
-    license: 'Bilge Topluluk Lisansı 1.0',
-    url: 'https://huggingface.co/merterbak/Kivilcim-Bilge-9B-Instruct-TR',
-    builtWithBilge: true,
-    group: 'Deneysel · işlemcide',
-  },
-  {
-    id: 'ersa-bilge-9b',
-    name: 'Ersa-Bilge-9B-Chat-TR',
-    maker: 'ersaayan',
-    size: '9B',
-    description: 'Bilge-9B-Base üzerine eğitilmiş Türkçe sohbet modeli.',
-    backend: 'cpu',
-    available: true,
-    supportsImage: false,
-    supportsWebSearch: false,
-    supportsThinking: false,
-    license: 'Bilge Topluluk Lisansı 1.0',
-    url: 'https://huggingface.co/ersaayan/Ersa-Bilge-9B-Chat-TR',
-    builtWithBilge: true,
-    group: 'Deneysel · işlemcide',
-  },
-  {
-    id: 'cisimcik-4b',
-    name: 'Cisimcik-4B',
-    maker: 'Cisimcik',
-    size: '4B',
-    description: 'Küçük ve hızlı Türkçe model.',
-    backend: 'cpu',
-    available: true,
-    supportsImage: false,
-    supportsWebSearch: false,
-    supportsThinking: false,
-    license: 'Apache 2.0',
-    url: 'https://huggingface.co/cisimcik/cisimcik-4b',
-    group: 'Deneysel · işlemcide',
-  },
-  {
-    id: 'vorn-3b',
-    name: 'Vorn-1.0-3B',
-    maker: 'Polyvorn',
-    size: '3B',
-    description: 'Kod ve matematik odaklı küçük model; cevaplamadan önce kısaca düşünür.',
-    backend: 'cpu',
-    available: true,
-    supportsImage: false,
-    supportsWebSearch: false,
-    supportsThinking: false,
-    license: 'Apache 2.0',
-    url: 'https://huggingface.co/Polyvorn/Vorn-1.0-3B',
-    group: 'Deneysel · işlemcide',
-  },
-  {
-    id: 'kumru-2b',
-    name: 'Kumru-2B',
-    maker: 'VNGRS',
-    size: '2B',
-    description: 'En küçük ve en hızlı model; kısa sorular için.',
-    backend: 'cpu',
-    available: true,
-    supportsImage: false,
-    supportsWebSearch: false,
-    supportsThinking: false,
-    license: 'Apache 2.0',
-    url: 'https://huggingface.co/vngrs/Kumru-2B',
-    group: 'Deneysel · işlemcide',
-  },
-  {
-    id: 'bilge-gemma3-27b-it',
-    name: 'Bilge-gemma3-27B-it',
-    maker: 'TÜBİTAK BİLGEM',
-    size: '27B',
-    description: 'Açık kaynak Türkçe sohbet modeli. Ekran kartı gerektirir; hazırlanıyor.',
-    backend: 'cpu',
-    available: false,
-    supportsImage: false,
-    supportsWebSearch: false,
-    supportsThinking: false,
-    license: 'Gemma Kullanım Koşulları + Bilge Ek Koşulları',
-    url: 'https://huggingface.co/BILGEM-AI',
-    builtWithBilge: true,
-    group: 'Yakında',
-  },
 ];
 
 export const DEFAULT_MODEL: ModelId = 'magibu-melez';
 
+let version = 0;
+const listeners = new Set<() => void>();
+
+/** Model listesi değişince bileşeni yeniden çizer. */
+export function useModels() {
+  return useSyncExternalStore(
+    (f) => {
+      listeners.add(f);
+      return () => listeners.delete(f);
+    },
+    () => version,
+  );
+}
+
+/** Sunucudan gelen listeyi denetler; tanımadığı türdeki ya da eksik kayıtları atlar (ileride eklenecek alanlar için). */
+export function parseCatalog(raw: unknown): ModelInfo[] {
+  const list = (raw as { models?: unknown } | null)?.models;
+  if (!Array.isArray(list)) return [];
+  const seen = new Set<string>();
+  return list.flatMap((x: any) => {
+    const text = ['id', 'name', 'maker', 'size', 'description', 'license', 'url', 'group'].every((k) => typeof x?.[k] === 'string');
+    if (!text || !/^[a-z0-9.-]{2,60}$/.test(x.id) || seen.has(x.id) || !['magibu', 'cpu'].includes(x.backend) || !x.url.startsWith('https://')) return [];
+    seen.add(x.id);
+    return [
+      {
+        id: x.id, name: x.name, maker: x.maker, size: x.size, description: x.description, backend: x.backend, license: x.license, url: x.url, group: x.group,
+        available: x.available === true,
+        supportsImage: x.supportsImage === true,
+        supportsWebSearch: x.supportsWebSearch === true,
+        supportsThinking: x.supportsThinking === true,
+        builtWithBilge: x.builtWithBilge === true,
+      },
+    ];
+  });
+}
+
+/** Listeyi yerinde değiştirir. Kullanılabilir modeli olmayan bir liste (hatalı yayın) uygulanmaz. */
+export function applyCatalog(all: ModelInfo[]) {
+  // App Store henüz çalışmayan ("Yakında") özellikleri kabul etmiyor
+  const models = Platform.OS === 'ios' ? all.filter((m) => m.available) : all;
+  if (!models.some((m) => m.available) || JSON.stringify(models) === JSON.stringify(MODELS)) return false;
+  MODELS.splice(0, MODELS.length, ...models);
+  version++;
+  listeners.forEach((f) => f());
+  return true;
+}
+
 export function getModel(id: string | null | undefined): ModelInfo {
-  // Eski kayıtlardaki 'bilge-27b-it' gibi kimlikler varsayılana düşer
-  return MODELS.find((m) => m.id === id) ?? MODELS[0];
+  const m = MODELS.find((x) => x.id === id);
+  if (m) return m;
+  if (!id) return MODELS[0];
+  // Listeden kaldırılmış bir modelin eski cevapları başka modelin adıyla görünmesin
+  return { ...MODELS[0], id, name: id, maker: '', size: '', description: '', backend: 'cpu', available: false, supportsImage: false, supportsWebSearch: false, supportsThinking: false, builtWithBilge: false, group: '' };
 }

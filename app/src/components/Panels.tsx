@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { Alert, FlatList, Linking, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
+import { FlatList, Platform, Linking, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
 import Animated, { FadeIn, LinearTransition } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
@@ -8,7 +8,11 @@ import * as WebBrowser from 'expo-web-browser';
 import Constants from 'expo-constants';
 import { Sheet } from './Sheet';
 import { BrandMark } from './BrandMark';
-import { MODELS, type ModelId, type ModelInfo } from '../models';
+import { getModel, MODELS, type ModelId } from '../models';
+import { SELF_UPDATE } from '../update';
+import { getDeviceId } from '../db';
+import { onayla } from '../sor';
+import * as Clipboard from 'expo-clipboard';
 import type { Conversation } from '../db';
 import { ease, fonts, useTheme, type ThemePref } from '../theme';
 import { LINKS } from '../config';
@@ -27,7 +31,7 @@ export function ModelSheet(props: {
   onClose: () => void;
 }) {
   const t = useTheme();
-  const model = MODELS.find((m) => m.id === props.current) as ModelInfo;
+  const model = getModel(props.current);
   return (
     <Sheet visible={props.visible} title="Model" onClose={props.onClose} inline={props.inline}>
       <View style={[styles.group, { backgroundColor: t.surface, borderColor: t.border }]}>
@@ -172,10 +176,7 @@ export function DrawerContent(props: {
 
   const confirmDelete = (c: Conversation) => {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
-    Alert.alert('Sohbeti sil', `"${c.title}" silinsin mi?`, [
-      { text: 'Vazgeç', style: 'cancel' },
-      { text: 'Sil', style: 'destructive', onPress: () => props.onDelete(c) },
-    ]);
+    onayla('Sohbeti sil', `"${c.title}" silinsin mi?`, () => props.onDelete(c));
   };
 
   return (
@@ -255,12 +256,24 @@ export function SettingsSheet(props: {
   themePref: ThemePref;
   onTheme: (p: ThemePref) => void;
   onDeleteAll: () => void;
-  remaining: number | null;
-  dailyLimit: number | null;
+  /** Magibu'da bugün kalan pay, 0–1 */
+  quota: number | null;
+  /** Bekleyen yeni sürüm (yoksa null) */
+  updateAvailable: string | null;
+  onCheckUpdate: () => void;
+  onShowIntro: () => void;
   onClose: () => void;
 }) {
   const t = useTheme();
   const version = Constants.expoConfig?.version ?? '';
+  const [copied, setCopied] = useState(false);
+  /** Cihazın rastgele kimliği: destek isteyen kullanıcı bize gönderir */
+  const copySupportCode = async () => {
+    await Clipboard.setStringAsync(await getDeviceId());
+    tap();
+    setCopied(true);
+    setTimeout(() => setCopied(false), 2500);
+  };
   const Row = ({
     icon,
     label,
@@ -276,10 +289,10 @@ export function SettingsSheet(props: {
   }) => (
     <Pressable
       onPress={onPress}
-      style={({ pressed }) => [
+      style={({ pressed, hovered }: { pressed: boolean; hovered?: boolean }) => [
         styles.setRow,
         !last && { borderBottomWidth: StyleSheet.hairlineWidth, borderColor: t.border },
-        pressed && { backgroundColor: t.hover },
+        (pressed || (Platform.OS === 'web' && hovered)) && { backgroundColor: t.hover },
       ]}
     >
       <Ionicons name={icon} size={20} color={danger ? t.danger : t.text} />
@@ -311,30 +324,38 @@ export function SettingsSheet(props: {
           })}
         </View>
 
-        {props.remaining != null && props.dailyLimit != null ? (
+        {props.quota != null ? (
           <>
             <Text style={[styles.section, { color: t.faint }]}>Bugünkü kullanım</Text>
             <View style={[styles.group, { backgroundColor: t.surface, borderColor: t.border, padding: 14 }]}>
               <Text style={[styles.rowLabel, { color: t.text }]}>
-                {props.remaining} / {props.dailyLimit} mesaj kaldı
+                Magibu Melez · kalan hak %{props.quota > 0 ? Math.max(1, Math.round(props.quota * 100)) : 0}
               </Text>
               <View style={[styles.bar, { backgroundColor: t.surface2 }]}>
                 <View
                   style={[
                     styles.barFill,
-                    { backgroundColor: t.accent, width: `${(props.remaining / Math.max(1, props.dailyLimit)) * 100}%` },
+                    { backgroundColor: t.accent, width: `${props.quota * 100}%` },
                   ]}
                 />
               </View>
+              <Text style={[styles.rowHint, { color: t.muted, marginTop: 8 }]}>Kısa mesaj az, uzun yanıt çok harcar. Gece yarısı yenilenir.</Text>
             </View>
           </>
         ) : null}
 
         <Text style={[styles.section, { color: t.faint }]}>Hakkında</Text>
         <View style={[styles.group, { backgroundColor: t.surface, borderColor: t.border }]}>
+          {SELF_UPDATE ? <Row
+            icon="download-outline"
+            label={props.updateAvailable ? `Yeni sürüm: ${props.updateAvailable}` : 'Güncellemeleri denetle'}
+            onPress={props.onCheckUpdate}
+          /> : null}
+          {Platform.OS !== 'web' ? <Row icon="sparkles-outline" label="Neler yapabilirim?" onPress={props.onShowIntro} /> : null}
           <Row icon="shield-checkmark-outline" label="Gizlilik ve KVKK" onPress={() => WebBrowser.openBrowserAsync(LINKS.privacy)} />
           <Row icon="document-text-outline" label="Kullanım koşulları" onPress={() => WebBrowser.openBrowserAsync(LINKS.terms)} />
-          <Row icon="globe-outline" label="HK Yazılım" onPress={() => Linking.openURL(LINKS.site)} last />
+          <Row icon="globe-outline" label="HK Yazılım" onPress={() => Linking.openURL(LINKS.site)} />
+          <Row icon={copied ? 'checkmark-circle-outline' : 'key-outline'} label={copied ? 'Destek kodu kopyalandı' : 'Destek kodunu kopyala'} onPress={copySupportCode} last />
         </View>
         <Text style={[styles.section, { color: t.faint }]}>Modeller ve lisanslar</Text>
         <View style={[styles.group, { backgroundColor: t.surface, borderColor: t.border }]}>
@@ -378,12 +399,7 @@ export function SettingsSheet(props: {
             label="Tüm sohbetleri sil"
             danger
             last
-            onPress={() =>
-              Alert.alert('Tüm sohbetleri sil', 'Bu cihazdaki bütün sohbetler kalıcı olarak silinecek.', [
-                { text: 'Vazgeç', style: 'cancel' },
-                { text: 'Sil', style: 'destructive', onPress: props.onDeleteAll },
-              ])
-            }
+            onPress={() => onayla('Tüm sohbetleri sil', 'Bu cihazdaki bütün sohbetler kalıcı olarak silinecek.', props.onDeleteAll)}
           />
         </View>
         <Text style={[styles.note, { color: t.muted, marginTop: 14 }]}>
@@ -407,7 +423,7 @@ const styles = StyleSheet.create({
   note: { fontSize: 13, fontFamily: fonts.sans, lineHeight: 18, marginTop: 10, marginHorizontal: 4 },
   licRow: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 16, paddingVertical: 11 },
   toggleRow: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 16, paddingVertical: 12 },
-  rowLabel: { fontSize: 16, fontFamily: fonts.sansMedium },
+  rowLabel: { fontSize: Platform.OS === 'web' ? 15 : 16, fontFamily: fonts.sansMedium },
   rowHint: { fontSize: 13, fontFamily: fonts.sans, marginTop: 1 },
   drawerHead: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 18, paddingBottom: 14 },
   drawerTitle: { fontSize: 20, fontFamily: fonts.serifMedium },
@@ -422,7 +438,7 @@ const styles = StyleSheet.create({
   section: { fontSize: 13, fontFamily: fonts.sansMedium, marginTop: 18, marginBottom: 8, marginHorizontal: 4 },
   segment: { flexDirection: 'row', borderRadius: 14, padding: 3 },
   segItem: { flex: 1, alignItems: 'center', paddingVertical: 10, borderRadius: 11 },
-  setRow: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 14, paddingHorizontal: 16 },
+  setRow: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: Platform.OS === 'web' ? 11 : 14, paddingHorizontal: 16 },
   bar: { height: 6, borderRadius: 3, marginTop: 10, overflow: 'hidden' },
   barFill: { height: 6, borderRadius: 3 },
 });

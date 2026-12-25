@@ -1,5 +1,5 @@
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState, type ComponentRef } from 'react';
-import { Image, Keyboard, Pressable, StyleSheet, Text, TextInput, useWindowDimensions, View } from 'react-native';
+import { Image, Keyboard, Platform, Pressable, StyleSheet, Text, TextInput, useWindowDimensions, View } from 'react-native';
 import Animated, {
   FadeIn,
   FadeOut,
@@ -58,7 +58,8 @@ async function toAttachment(res: ImagePicker.ImagePickerResult): Promise<Attachm
   return { uri: out.uri, dataUrl: `data:image/jpeg;base64,${out.base64}` };
 }
 
-const layout = LinearTransition.duration(220).easing(ease);
+const WEB = Platform.OS === 'web';
+const layout = WEB ? undefined : LinearTransition.duration(220).easing(ease);
 
 export const Composer = forwardRef<ComposerHandle, Props>(function Composer(p, ref) {
   const t = useTheme();
@@ -89,6 +90,21 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(p, r
     return () => subs.forEach((x) => x.remove());
   }, []);
 
+  // Web: kutu yazdıkça büyür, ekranın üçte birinden sonra kendi içinde kayar
+  useEffect(() => {
+    if (!WEB) return;
+    const e = inputRef.current as unknown as HTMLTextAreaElement | null;
+    if (!e) return;
+    const enCok = Math.max(140, winH * 0.36);
+    e.style.height = 'auto';
+    const h = e.scrollHeight;
+    e.style.height = `${Math.min(h, enCok)}px`;
+    e.style.overflowY = h > enCok ? 'auto' : 'hidden';
+  }, [text, winH]);
+  useEffect(() => {
+    if (WEB && matchMedia('(pointer: fine)').matches) inputRef.current?.focus();
+  }, []);
+
   const textRef = useRef(text);
   textRef.current = text;
   const dict = useDictation({ getText: () => textRef.current, setText, onError: p.onError });
@@ -96,7 +112,7 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(p, r
 
   const uploading = p.docProgress != null;
   const doc = p.model.supportsImage ? p.doc : null;
-  const expanded = focused || text.length > 0 || !!image || dictating || !!doc || uploading;
+  const expanded = Platform.OS === 'web' || (focused || text.length > 0 || !!image || dictating || !!doc || uploading); // web: kutu küçülüp büyürse liste kayar, ilk tıklama boşa gider
   const canSend = !p.busy && !uploading && (text.trim().length > 0 || !!doc) && p.model.available;
   const tap = () => Haptics.selectionAsync().catch(() => {});
 
@@ -117,9 +133,9 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(p, r
     const host = overlay.hostRef.current;
     const btn = kind === 'plus' ? plusRef.current : modelRef.current;
     if (!host || !btn) return;
-    host.measureInWindow((_hx: number, hy: number, _hw: number, hh: number) => {
+    host.measureInWindow((hx: number, hy: number, _hw: number, hh: number) => {
       // Menü yalnızca düğmenin üstündeki boşluğa sığar (klavye açıkken katman küçülür)
-      btn.measureInWindow((x: number, y: number) => setMenu({ x, y: hy + hh - y + 8, maxH: Math.max(160, y - hy - 70), kind }));
+      btn.measureInWindow((x: number, y: number) => setMenu({ x: x - hx, y: hy + hh - y + 8, maxH: Math.max(160, y - hy - 70), kind }));
     });
   };
 
@@ -166,12 +182,12 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(p, r
     {
       key: 'pdf',
       icon: 'document-text-outline',
-      label: 'PDF belge',
+      label: 'Dosya',
       disabled: noImage || uploading,
-      sub: noImage && imageModel ? `${imageModel.name} ile` : 'En çok 20 sayfa',
+      sub: noImage && imageModel ? `${imageModel.name} ile` : 'PDF, Word, Excel, sunum, CSV…',
     },
     ...(noImage && imageModel
-      ? [{ key: `model:${imageModel.id}`, icon: 'swap-horizontal-outline', label: `${imageModel.name}'e geç`, sub: 'Görsel, PDF ve web araması için', divider: true } as PlusItem]
+      ? [{ key: `model:${imageModel.id}`, icon: 'swap-horizontal-outline', label: `${imageModel.name}'e geç`, sub: 'Görsel, dosya ve web araması için', divider: true } as PlusItem]
       : []),
   ];
 
@@ -298,17 +314,26 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(p, r
         setText(v);
         setMenu(null); // klavyeden yazmaya başlayınca açık menü kapanır
       }}
-      onKeyPress={() => setMenu(null)}
+      onKeyPress={(e) => {
+        setMenu(null);
+        // Tarayıcıda Enter gönderir, Shift+Enter alt satıra geçer (dokunmatik klavyede Enter alt satırdır)
+        const k = e.nativeEvent as unknown as KeyboardEvent;
+        if (Platform.OS === 'web' && k.key === 'Enter' && !k.shiftKey && !k.isComposing && matchMedia('(pointer: fine)').matches) {
+          e.preventDefault();
+          send();
+        }
+      }}
       onFocus={() => setFocused(true)}
       onBlur={() => setFocused(false)}
       placeholder={placeholder}
       placeholderTextColor={t.faint}
       multiline
+      {...(WEB ? { rows: 1 } : null)}
       maxLength={p.maxChars}
       editable={p.model.available}
       cursorColor={t.accent}
       selectionColor={t.accentSoft}
-      style={[styles.input, { color: t.text }, expanded ? styles.inputExpanded : styles.inputCollapsed]}
+      style={[styles.input, { color: t.text }, expanded ? styles.inputExpanded : styles.inputCollapsed, WEB && styles.webGiris]}
     />
   );
 
@@ -322,8 +347,9 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(p, r
         layout={layout}
         style={[
           styles.wrap,
-          { borderColor: t.border, backgroundColor: t.surface, shadowColor: t.shadow },
+          { borderColor: WEB && focused ? t.faint : t.border, backgroundColor: t.surface, shadowColor: t.shadow },
           expanded ? styles.wrapExpanded : styles.wrapCollapsed,
+          WEB && styles.webKutu,
         ]}
       >
         {doc || uploading ? (
@@ -332,12 +358,12 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(p, r
             <Text numberOfLines={1} style={[styles.docText, { color: uploading ? t.muted : t.text }]}>
               {uploading
                 ? (p.docProgress ?? 0) < 0.99
-                  ? `PDF yükleniyor %${Math.round((p.docProgress ?? 0) * 100)}`
-                  : 'PDF okunuyor…'
-                : `${doc!.name} · ${doc!.pages} sayfa`}
+                  ? `Dosya yükleniyor %${Math.round((p.docProgress ?? 0) * 100)}`
+                  : 'Dosya okunuyor…'
+                : `${doc!.name} · ${doc!.label ?? `${doc!.pages} sayfa`}`}
             </Text>
             {!uploading ? (
-              <Pressable onPress={p.onClearDoc} hitSlop={10} style={[styles.docRemove, { backgroundColor: t.surface2 }]} accessibilityLabel="PDF'i kaldır">
+              <Pressable onPress={p.onClearDoc} hitSlop={10} style={[styles.docRemove, { backgroundColor: t.surface2 }]} accessibilityLabel="Dosyayı kaldır">
                 <Ionicons name="close" size={14} color={t.text} />
               </Pressable>
             ) : null}
@@ -425,6 +451,8 @@ function ListeningDot({ color, busy }: { color: string; busy: boolean }) {
 
 const styles = StyleSheet.create({
   wave: { flexDirection: 'row', alignItems: 'center', gap: 2.5, height: 20 },
+  webKutu: { borderWidth: 1, borderRadius: 20, paddingHorizontal: 12, paddingTop: 12, paddingBottom: 10, marginHorizontal: 16, shadowOpacity: 0.07, shadowRadius: 22, shadowOffset: { width: 0, height: 6 }, ...(WEB ? ({ transitionProperty: 'border-color', transitionDuration: '.18s' } as object) : null) },
+  webGiris: { fontSize: 16, lineHeight: 24, minHeight: 28, maxHeight: undefined, paddingVertical: 2, paddingHorizontal: 6, ...(WEB ? ({ resize: 'none' } as object) : null) },
   mic: { width: 38, height: 38, alignItems: 'center', justifyContent: 'center' },
   micDot: { borderRadius: 19 },
   endBtns: { flexDirection: 'row', alignItems: 'center', gap: 2 },
@@ -441,7 +469,7 @@ const styles = StyleSheet.create({
   wrapExpanded: { borderRadius: 26, paddingHorizontal: 12, paddingTop: 10, paddingBottom: 10 },
   collapsedRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   toolRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 6 },
-  input: { fontSize: 17, fontFamily: fonts.sans, textAlignVertical: 'top', paddingHorizontal: 4 },
+  input: { ...(Platform.OS === 'web' ? ({ outlineStyle: 'none' } as object) : null), fontSize: 17, fontFamily: fonts.sans, textAlignVertical: 'top', paddingHorizontal: 4 },
   inputCollapsed: { maxHeight: 44, paddingVertical: 8 },
   inputExpanded: { minHeight: 44, maxHeight: 170, paddingVertical: 6 },
   round: { width: 38, height: 38, borderRadius: 19, alignItems: 'center', justifyContent: 'center', borderWidth: StyleSheet.hairlineWidth },
