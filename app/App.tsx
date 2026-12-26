@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ComponentRef, type ReactNode } from 'react';
-import { AccessibilityInfo, AppState, FlatList, Keyboard, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import { AppState, FlatList, Keyboard, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import Animated, { useAnimatedStyle } from 'react-native-reanimated';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -149,6 +149,9 @@ function ChatScreen({ themePref, onTheme }: { themePref: ThemePref; onTheme: (p:
   const deviceId = useRef<string>('');
   const abortRef = useRef<AbortController | null>(null);
   const composerRef = useRef<ComposerHandle>(null);
+  const listRef = useRef<FlatList<Message>>(null);
+  const atBottomRef = useRef(true);
+  const scrollOnOpenRef = useRef(false);
   const conversationRef = useRef<Conversation | null>(conversation);
   conversationRef.current = conversation;
   const messagesRef = useRef<Message[]>(messages);
@@ -327,6 +330,8 @@ function ChatScreen({ themePref, onTheme }: { themePref: ThemePref; onTheme: (p:
     setConversation(c);
     const loaded = await db.getMessages(c.id);
     if (conversationRef.current?.id !== c.id) return;
+    atBottomRef.current = true;
+    scrollOnOpenRef.current = true;
     messagesRef.current = loaded;
     setMessages(loaded);
     setDoc(await db.getConversationDoc(c.id));
@@ -346,8 +351,10 @@ function ChatScreen({ themePref, onTheme }: { themePref: ThemePref; onTheme: (p:
     const assistant: Message = { id: db.newId(), conversationId: conv.id, role: 'assistant', content: '', model: conv.model, createdAt: Date.now() + 1 };
     const nextList = [...prior, userMsg, assistant];
     if (conversationRef.current?.id === conv.id) {
+      atBottomRef.current = true;
       messagesRef.current = nextList;
       setMessages(nextList);
+      requestAnimationFrame(() => listRef.current?.scrollToEnd({ animated: true }));
     }
     setBusyId(assistant.id);
     setStatus(effectiveWeb ? 'Web’de aranıyor' : effectiveThink ? 'Düşünüyor' : 'Yanıt hazırlanıyor');
@@ -355,74 +362,22 @@ function ChatScreen({ themePref, onTheme }: { themePref: ThemePref; onTheme: (p:
     const ac = new AbortController();
     abortRef.current = ac;
     let content = '';
-    let shown = '';
     let thought = '';
     let sources: Message['sources'] = null;
     let flushTimer: ReturnType<typeof setTimeout> | null = null;
-    let paceTimer: ReturnType<typeof setInterval> | null = null;
-    let reduceMotion = false;
-    AccessibilityInfo.isReduceMotionEnabled()
-      .then((v) => {
-        reduceMotion = v;
-      })
-      .catch(() => {});
 
     const render = (text: string) => {
       if (conversationRef.current?.id !== conv.id) return;
       setMessages((ms) => ms.map((m) => (m.id === assistant.id ? { ...m, content: text, thinking: thought || null, sources } : m)));
     };
-    const safeSlice = (src: string, len: number) => {
-      if (len >= src.length) return src;
-      const code = src.charCodeAt(len - 1);
-      // Emoji / surrogate ciftini ortadan bolme
-      if (code >= 0xd800 && code <= 0xdbff) return src.slice(0, len + 1);
-      return src.slice(0, len);
-    };
-    const stopPace = () => {
-      if (paceTimer) {
-        clearInterval(paceTimer);
-        paceTimer = null;
-      }
-    };
-    const flushMeta = () => {
+    const flush = () => {
       flushTimer = null;
-      render(shown);
-    };
-    const scheduleMeta = () => {
-      if (!flushTimer) flushTimer = setTimeout(flushMeta, 50);
-    };
-    const tickPace = () => {
-      if (ac.signal.aborted) {
-        stopPace();
-        return;
-      }
-      if (reduceMotion) {
-        shown = content;
-        render(shown);
-        stopPace();
-        return;
-      }
-      const rem = content.length - shown.length;
-      if (rem <= 0) {
-        stopPace();
-        return;
-      }
-      // Kucuk farklarda yumusak akis, buyuk patlamalarda gecikme birikmesin diye uyarlanir hiz
-      const step = rem <= 8 ? 2 : rem <= 24 ? 3 : rem <= 80 ? Math.ceil(rem / 10) : Math.ceil(rem / 6);
-      shown = safeSlice(content, shown.length + step);
-      render(shown);
+      render(content);
     };
     const scheduleText = () => {
-      if (reduceMotion) {
-        shown = content;
-        scheduleMeta();
-        return;
-      }
-      if (!paceTimer) {
-        tickPace();
-        if (shown.length < content.length) paceTimer = setInterval(tickPace, 24);
-      }
+      if (!flushTimer) flushTimer = setTimeout(flush, 80);
     };
+    const scheduleMeta = scheduleText;
 
     const bitti = hooks ? null : uzunYanit(); // sesli sohbette yanıt zaten okunur
     let error: string | null = null;
@@ -464,18 +419,9 @@ function ChatScreen({ themePref, onTheme }: { themePref: ThemePref; onTheme: (p:
         db.setConversationDoc(conv.id, null).catch(() => {});
       }
     }
-    if (flushTimer) clearTimeout(flushTimer);
-    stopPace();
-    // Normal bitiste son kalan birkaç karakteri hizlica akit (en fazla ~180ms)
-    if (!ac.signal.aborted && !error && !reduceMotion && shown.length < content.length) {
-      for (let i = 0; i < 8 && shown.length < content.length && !ac.signal.aborted; i++) {
-        await new Promise((r) => setTimeout(r, 22));
-        if (ac.signal.aborted) break;
-        const rem = content.length - shown.length;
-        const step = Math.max(4, Math.ceil(rem / (8 - i)));
-        shown = safeSlice(content, shown.length + step);
-        render(shown);
-      }
+    if (flushTimer) {
+      clearTimeout(flushTimer);
+      flushTimer = null;
     }
     if (ac.signal.aborted && !content) error = error ?? 'Yanıt durduruldu.';
     hooks?.onEnd(error && !(ac.signal.aborted && hooks) ? error : null);
@@ -659,8 +605,12 @@ function ChatScreen({ themePref, onTheme }: { themePref: ThemePref; onTheme: (p:
 
   const stop = () => abortRef.current?.abort();
 
-  const reversed = useMemo(() => [...messages].reverse(), [messages]);
-  const lastAssistantId = reversed.find((m) => m.role === 'assistant')?.id;
+  const lastAssistantId = useMemo(() => {
+    for (let i = messages.length - 1; i >= 0; i--) {
+      if (messages[i].role === 'assistant') return messages[i].id;
+    }
+    return undefined;
+  }, [messages]);
   const empty = messages.length === 0;
 
   return (
@@ -766,16 +716,29 @@ function ChatScreen({ themePref, onTheme }: { themePref: ThemePref; onTheme: (p:
               </ScrollView>
             ) : (
               <FlatList
+                ref={listRef}
                 key="list"
-                inverted
-                data={reversed}
+                data={messages}
                 keyExtractor={(m) => m.id}
                 contentContainerStyle={styles.list}
                 keyboardShouldPersistTaps="handled"
                 keyboardDismissMode="interactive"
+                scrollEventThrottle={16}
+                onScroll={(e) => {
+                  const { contentOffset, layoutMeasurement, contentSize } = e.nativeEvent;
+                  atBottomRef.current = contentOffset.y + layoutMeasurement.height >= contentSize.height - 80;
+                }}
+                onContentSizeChange={() => {
+                  if (scrollOnOpenRef.current) {
+                    scrollOnOpenRef.current = false;
+                    listRef.current?.scrollToEnd({ animated: false });
+                  } else if (atBottomRef.current && busyId) {
+                    listRef.current?.scrollToEnd({ animated: false });
+                  }
+                }}
                 renderItem={({ item, index }) => {
                   const comparing = !!busyId && !!item.comparisons?.some((c) => c.id === busyId);
-                  const question = reversed[index + 1];
+                  const question = index > 0 ? messages[index - 1] : undefined;
                   // Görselli sorular yalnız Magibu'da çalışır; onlarda karşılaştırma yok
                   const comparable = item.role === 'assistant' && question?.role === 'user' && !question.imageUri && !question.docName;
                   return (
@@ -912,8 +875,8 @@ const styles = StyleSheet.create({
   header: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 12, paddingBottom: 8 },
   headerBtn: { width: 42, height: 42, borderRadius: 21, alignItems: 'center', justifyContent: 'center' },
   headerTitle: { flex: 1, textAlign: 'center', fontSize: 16.5, lineHeight: 22, fontFamily: fonts.sansSemi, letterSpacing: -0.1 },
-  // inverted liste: Android scale:-1 ve iOS scaleY:-1 nedeniyle justifyContent:'flex-end' kisa sohbeti ustten baslatir.
-  list: { ...(Platform.OS === 'web' ? { width: '100%', maxWidth: 768, alignSelf: 'center' } : null), flexGrow: 1, justifyContent: 'flex-end', paddingHorizontal: 20, paddingTop: 10, paddingBottom: 18 },
+  // Normal yonlu liste: Android scale:-1 secim tutamaci kaymasini onler.
+  list: { ...(Platform.OS === 'web' ? { width: '100%', maxWidth: 768, alignSelf: 'center' } : null), flexGrow: 1, paddingHorizontal: 20, paddingTop: 10, paddingBottom: 18 },
   /** Tarayıcıda geniş ekranda satırlar uzamasın */
   kolon: Platform.OS === 'web' ? { width: '100%', maxWidth: 768, alignSelf: 'center' } : {},
   webBas: { justifyContent: 'center', flexDirection: 'row', flexWrap: 'wrap', alignContent: 'flex-end', gap: 14, paddingBottom: 26 },
