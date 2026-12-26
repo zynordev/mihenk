@@ -62,6 +62,18 @@ test('formulYaz handles nested fractions and Turkish characters cleanly', () => 
   assert.ok(out.includes('√'));
   assert.ok(!out.includes('\\frac'));
   assert.ok(!out.includes('\\sqrt'));
+
+  const quad = formulYaz('x = \\frac{-b \\pm \\sqrt{b^2 - 4ac}}{2a}');
+  assert.ok(!quad.includes('frac'), `leaked frac in: ${quad}`);
+  assert.ok(quad.includes('/'), `missing slash in: ${quad}`);
+  assert.ok(quad.includes('±'), `missing pm in: ${quad}`);
+  assert.ok(quad.includes('√'), `missing sqrt in: ${quad}`);
+});
+
+test('matematik collapses excessive blank lines around display math', () => {
+  const out = matematik('Baş\n\n$$x = \\frac{-b \\pm \\sqrt{b^2 - 4ac}}{2a}$$\n\nSon');
+  assert.ok(!out.includes('\n\n\n'), `excessive newlines in: ${JSON.stringify(out)}`);
+  assert.ok(!out.includes('frac'), `leaked frac in: ${out}`);
 });
 
 test('empty string returns empty text or empty array cleanly', () => {

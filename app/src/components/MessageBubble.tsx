@@ -343,6 +343,6 @@ const styles = StyleSheet.create({
   streamDot: { width: 9, height: 9, borderRadius: 4.5, marginTop: -2, marginBottom: 4 },
   writtenBy: { fontSize: 12.5, fontFamily: fonts.sans, marginTop: 2, marginBottom: 8 },
   selectScroll: { maxHeight: 420 },
-  selectContent: { paddingHorizontal: 14, paddingBottom: 16 },
+  selectContent: { paddingLeft: 14, paddingRight: 20, paddingBottom: 16 },
   selectText: { fontSize: 16.5, lineHeight: 26, fontFamily: fonts.sans },
 });

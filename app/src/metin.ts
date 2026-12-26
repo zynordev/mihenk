@@ -66,10 +66,10 @@ export function formulYaz(s: string): string {
       .replace(/\\sqrt\[([^\]]*)\]\{([^{}]*)\}/g, (_, n, a) => `${cevir(n, UST) ?? n}√${sar(a)}`)
       .replace(/\\sqrt\{([^{}]*)\}/g, (_, a) => `√${sar(a)}`)
       .replace(/\^\{([^{}\\]*)\}|\^([\w+-])/g, (_, a, b) => cevir(a ?? b, UST) ?? `^(${a ?? b})`)
-      .replace(/_\{([^{}\\]*)\}|_(\w)/g, (_, a, b) => cevir(a ?? b, ALT) ?? `_${a ?? b}`)
-      .replace(/\\([A-Za-z]+)/g, (_, a) => AD[a] ?? a);
+      .replace(/_\{([^{}\\]*)\}|_(\w)/g, (_, a, b) => cevir(a ?? b, ALT) ?? `_${a ?? b}`);
     if (f === e) break;
   }
+  f = f.replace(/\\([A-Za-z]+)/g, (_, a) => AD[a] ?? a);
   return f.replace(/[{}]/g, '').replace(/ {3,}/g, '  ').trim();
 }
 
@@ -89,7 +89,8 @@ export function matematik(s: string): string {
         : p
             .replace(/\$\$([\s\S]{1,1000}?)\$\$|\\\[([\s\S]{1,1000}?)\\\]/g, (_, a, b) => `\n\n${formulYaz(a ?? b)}\n\n`)
             .replace(/\\\(([^\n]{1,300}?)\\\)/g, (_, a) => formulYaz(a))
-            .replace(INLINE_MATH_RE, (m, a) => (isSimpleMath(a) ? formulYaz(a) : m)),
+            .replace(INLINE_MATH_RE, (m, a) => (isSimpleMath(a) ? formulYaz(a) : m))
+            .replace(/\n{3,}/g, '\n\n'),
     )
     .join('');
 }
