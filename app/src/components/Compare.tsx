@@ -12,6 +12,8 @@ import { easeOut, fonts, useTheme } from '../theme';
 import { BrandMark } from './BrandMark';
 import { Feedback } from './Feedback';
 import { mdRules, mdStyles } from './mdStyles';
+import { parcalaMatematik } from '../metin';
+import { MathSvg } from './MathSvg';
 import { PressableScale, usePresence } from './Motion';
 
 const COMPARE_LAYOUT = LinearTransition.duration(180).easing(easeOut);
@@ -136,7 +138,7 @@ export function ComparisonCard({
             <Text style={[styles.label, { color: t.muted }]}>{streaming && !item.content ? 'Düşünüyor…' : 'Düşünme süreci'}</Text>
             <Ionicons name={showThinking ? 'chevron-up' : 'chevron-down'} size={14} color={t.muted} />
           </View>
-          {showThinking ? <Text style={[styles.thinkText, { color: t.muted }]}>{item.thinking}</Text> : null}
+          {showThinking ? <Text selectable selectionColor={t.selection} style={[styles.thinkText, { color: t.muted }]}>{item.thinking}</Text> : null}
         </Pressable>
       ) : null}
       {streaming && (!item.content || status === 'Düşünüyor') ? (
@@ -145,18 +147,25 @@ export function ComparisonCard({
           <Text style={[styles.label, { color: t.muted }]}>{status || 'Yanıt hazırlanıyor'}…</Text>
         </View>
       ) : null}
-      {item.content ? (
-        <Markdown
-          style={markdownStyles}
-          rules={markdownRules}
-          onLinkPress={(url) => {
-            WebBrowser.openBrowserAsync(url).catch(() => {});
-            return false;
-          }}
-        >
-          {item.content}
-        </Markdown>
-      ) : null}
+      {item.content
+        ? parcalaMatematik(item.content).map((seg, i) =>
+            seg.kind === 'math' ? (
+              <MathSvg key={i} tex={seg.tex} display={seg.display} />
+            ) : (
+              <Markdown
+                key={i}
+                style={markdownStyles}
+                rules={markdownRules}
+                onLinkPress={(url) => {
+                  WebBrowser.openBrowserAsync(url).catch(() => {});
+                  return false;
+                }}
+              >
+                {seg.text}
+              </Markdown>
+            ),
+          )
+        : null}
       {item.error ? <Text style={[styles.label, { color: t.danger }]}>{item.error}</Text> : null}
       {!streaming && item.content && !item.error ? (
         <Feedback
